@@ -9,6 +9,7 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../../core/services/app_prefs.dart';
 import '../../core/services/backup_service.dart';
+import '../../core/services/drive_backup_service.dart';
 import '../../core/services/supabase_auth_service.dart';
 import '../../core/services/sync_first_run.dart';
 import '../../core/theme/app_colors.dart';
@@ -592,6 +593,27 @@ class _RestoreSheetState extends ConsumerState<_RestoreSheet> {
             const SizedBox(height: 10),
             SizedBox(
               width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: _restoreFromGoogleDrive,
+                icon: const Icon(Icons.add_to_drive_outlined, size: 20),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.textPrimary,
+                  side: const BorderSide(color: AppColors.hairline),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(28),
+                  ),
+                  textStyle: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.6,
+                  ),
+                ),
+                label: Text(l10n.onboardRestoreGoogleDrive),
+              ),
+            ),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
               child: OutlinedButton(
                 onPressed: _pickAndRestore,
                 style: OutlinedButton.styleFrom(
@@ -613,6 +635,100 @@ class _RestoreSheetState extends ConsumerState<_RestoreSheet> {
         ],
       ),
     );
+  }
+
+  Future<void> _restoreFromGoogleDrive() async {
+    final l10n = AppLocalizations.of(context)!;
+    setState(() {
+      _busy = true;
+      _error = null;
+      _status = l10n.onboardRestoreOnlineSyncSigningIn;
+    });
+    File? downloaded;
+    try {
+      final drive = DriveBackupService();
+      await drive.signIn();
+      if (!mounted) return;
+      setState(() => _status = l10n.onboardRestoreOnlineSyncChecking);
+      final backups = await drive.listBackups();
+      if (!mounted) return;
+      if (backups.isEmpty) {
+        setState(() => _error = l10n.onboardRestoreGoogleDriveEmpty);
+        return;
+      }
+      DriveBackup? chosen;
+      if (backups.length == 1) {
+        chosen = backups.first;
+      } else {
+        setState(() {
+          _busy = false;
+          _status = null;
+        });
+        chosen = await showDialog<DriveBackup>(
+          context: context,
+          builder: (ctx) => SimpleDialog(
+            title: Text(l10n.onboardRestoreGoogleDrivePick),
+            children: [
+              for (final b in backups)
+                SimpleDialogOption(
+                  onPressed: () => Navigator.of(ctx).pop(b),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        formatDateTime(b.createdAt.toLocal()),
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      Text(
+                        b.name,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.textMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        );
+        if (chosen == null || !mounted) return;
+        setState(() {
+          _busy = true;
+          _error = null;
+        });
+      }
+      setState(() => _status = l10n.onboardRestoreOnlineSyncDownloading);
+      final file = await drive.downloadBackup(chosen);
+      downloaded = file;
+      if (!mounted) return;
+      setState(() => _status = l10n.onboardRestoreGoogleDriveRestoring);
+      final db = ref.read(databaseProvider);
+      await BackupService.restoreBackup(db, file);
+      if (!mounted) return;
+      widget.onRestored();
+    } on DriveException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } on BackupException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (e) {
+      debugPrint('Onboarding Google Drive restore failed: $e');
+      if (mounted) {
+        setState(() => _error = '${l10n.onboardRestoreFailed}: $e');
+      }
+    } finally {
+      if (downloaded != null) {
+        try {
+          await downloaded.delete();
+        } catch (_) {}
+      }
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _status = null;
+        });
+      }
+    }
   }
 
   Future<void> _restoreFromOnlineSync() async {

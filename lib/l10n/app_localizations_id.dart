@@ -3374,6 +3374,19 @@ class AppLocalizationsId extends AppLocalizations {
   String get recurringWalletLabel => 'Dompet';
 
   @override
+  String get onboardRestoreGoogleDrive => 'PULIHKAN DARI GOOGLE DRIVE';
+
+  @override
+  String get onboardRestoreGoogleDriveEmpty =>
+      'Tidak ada cadangan ditemukan di Google Drive untuk akun ini.';
+
+  @override
+  String get onboardRestoreGoogleDrivePick => 'Pilih cadangan Google Drive';
+
+  @override
+  String get onboardRestoreGoogleDriveRestoring => 'Memulihkan cadangan…';
+
+  @override
   String get onboardRestoreOnlineSync => 'PULIHKAN DARI SINKRONISASI ONLINE';
 
   @override

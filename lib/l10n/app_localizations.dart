@@ -5731,6 +5731,30 @@ abstract class AppLocalizations {
   /// **'Wallet'**
   String get recurringWalletLabel;
 
+  /// No description provided for @onboardRestoreGoogleDrive.
+  ///
+  /// In en, this message translates to:
+  /// **'RESTORE FROM GOOGLE DRIVE'**
+  String get onboardRestoreGoogleDrive;
+
+  /// No description provided for @onboardRestoreGoogleDriveEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No backups found in Google Drive for this account.'**
+  String get onboardRestoreGoogleDriveEmpty;
+
+  /// No description provided for @onboardRestoreGoogleDrivePick.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a Google Drive backup'**
+  String get onboardRestoreGoogleDrivePick;
+
+  /// No description provided for @onboardRestoreGoogleDriveRestoring.
+  ///
+  /// In en, this message translates to:
+  /// **'Restoring backup…'**
+  String get onboardRestoreGoogleDriveRestoring;
+
   /// No description provided for @onboardRestoreOnlineSync.
   ///
   /// In en, this message translates to:

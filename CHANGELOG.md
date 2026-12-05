@@ -1,7 +1,7 @@
 ## [3.0.7] - 2026-12-05
 
 ### Added
-- Restore from Google / Online Sync directly from the onboarding "Restore data" sheet on a new device.
+- Restore from Online Sync or Google Drive backup directly from the onboarding "Restore data" sheet on a new device.
 - Optional toggle in Settings → Online sync to allow uploading receipt photos on mobile data (off by default, Wi-Fi only).
 
 ### Changed

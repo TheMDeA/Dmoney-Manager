@@ -3385,6 +3385,19 @@ class AppLocalizationsEn extends AppLocalizations {
   String get recurringWalletLabel => 'Wallet';
 
   @override
+  String get onboardRestoreGoogleDrive => 'RESTORE FROM GOOGLE DRIVE';
+
+  @override
+  String get onboardRestoreGoogleDriveEmpty =>
+      'No backups found in Google Drive for this account.';
+
+  @override
+  String get onboardRestoreGoogleDrivePick => 'Choose a Google Drive backup';
+
+  @override
+  String get onboardRestoreGoogleDriveRestoring => 'Restoring backup…';
+
+  @override
   String get onboardRestoreOnlineSync => 'RESTORE FROM ONLINE SYNC';
 
   @override
