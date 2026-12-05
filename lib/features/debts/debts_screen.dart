@@ -65,19 +65,21 @@ class _DebtsScreenState extends ConsumerState<DebtsScreen> {
           // Amounts still owed, per debt: payments reduce what is left,
           // floored at zero. The list is small and each total is one
           // indexed SUM, so fetch them together per emission.
-          return FutureBuilder<List<int>>(
-            future: Future.wait(
-              outstanding.map((d) => db.debtPaidTotal(d.id)),
-            ),
-            builder: (context, paidSnap) {
-              final paidTotals =
-                  paidSnap.data ?? List<int>.filled(outstanding.length, 0);
-              final remainingById = <int, int>{
+          return FutureBuilder<Map<int, int>>(
+            future: () async {
+              final totals = await Future.wait(
+                outstanding.map((d) => db.debtPaidTotal(d.id)),
+              );
+              return <int, int>{
                 for (var i = 0; i < outstanding.length; i++)
-                  outstanding[i].id: _remaining(
-                    outstanding[i].amount,
-                    paidTotals[i],
-                  ),
+                  outstanding[i].id: totals[i],
+              };
+            }(),
+            builder: (context, paidSnap) {
+              final paidById = paidSnap.data ?? const <int, int>{};
+              final remainingById = <int, int>{
+                for (final d in outstanding)
+                  d.id: _remaining(d.amount, paidById[d.id] ?? 0),
               };
               final outstandingTotal = remainingById.values.fold<int>(
                 0,

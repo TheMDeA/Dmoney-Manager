@@ -381,12 +381,10 @@ class DriveBackupService {
 
     final init = resumableInitRequest(
         fileId: fileId, name: name, totalBytes: total);
-    final initResponse = await http
-        .post(
-          init.uri,
-          headers: {...headers, ...init.headers},
-          body: init.body,
-        )
+    final initHeaders = {...headers, ...init.headers};
+    final initResponse = await (fileId != null
+            ? http.patch(init.uri, headers: initHeaders, body: init.body)
+            : http.post(init.uri, headers: initHeaders, body: init.body))
         .timeout(_httpTimeout);
     if (initResponse.statusCode != 200) {
       throw DriveException(_errorMessage(initResponse, uploadFailed));

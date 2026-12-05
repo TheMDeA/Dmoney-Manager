@@ -187,9 +187,9 @@ void main() {
       pushedTables,
       containsAll(['wallets', 'transactions', 'transaction_photos']),
     );
-    // The photo's bytes were already on the server (remoteKey
-    // set), so the push does not re-upload them.
-    expect(remote.uploadedPhotoKeys, isEmpty);
+    // The wipe removed the photo's bytes from Storage, so reset
+    // cleared remoteKey and the push re-uploaded the local file.
+    expect(remote.uploadedPhotoKeys, hasLength(1));
     // Nothing left queued: the reset's first cycle drained it.
     expect(await db.outboxCount(), 0);
   });

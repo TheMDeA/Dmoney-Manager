@@ -45,7 +45,8 @@ int paylaterRepayments(
       (t) =>
           t.kind == 'transfer' &&
           t.toWalletId != null &&
-          paylaterIds.contains(t.toWalletId),
+          paylaterIds.contains(t.toWalletId) &&
+          !paylaterIds.contains(t.walletId),
     )
     .fold(0, (s, t) => s + t.amount);
 
@@ -54,11 +55,19 @@ int totalPaylaterLimit(List<Wallet> wallets) => paylaterWallets(
   wallets,
 ).where((w) => w.creditLimit != null).fold(0, (s, w) => s + w.creditLimit!);
 
-/// Fraction of the limit used, or null when no limit is set anywhere.
+/// Fraction of the limit used across paylater wallets that have a limit set,
+/// or null when no limit is set anywhere.
 double? paylaterLimitUsedRatio(List<Wallet> wallets) {
-  final limit = totalPaylaterLimit(wallets);
+  final limited = paylaterWallets(
+    wallets,
+  ).where((w) => w.creditLimit != null && w.creditLimit! > 0).toList();
+  final limit = limited.fold<int>(0, (s, w) => s + w.creditLimit!);
   if (limit <= 0) return null;
-  return totalPaylaterOutstanding(wallets) / limit;
+  final outstanding = limited.fold<int>(
+    0,
+    (s, w) => s + paylaterOutstanding(w),
+  );
+  return outstanding / limit;
 }
 
 /// Next occurrence of a monthly [dueDay] (1-31) on or after [from]'s date.
@@ -214,7 +223,9 @@ TenorQuote calcTenor({
   required int tenor,
   double? monthlyRatePercent,
 }) {
-  assert(tenor > 0, 'tenor must be positive');
+  if (tenor <= 0) {
+    throw ArgumentError.value(tenor, 'tenor', 'tenor must be positive');
+  }
   final base = (principal / tenor).round();
   if (monthlyRatePercent == null) {
     return TenorQuote(
@@ -282,9 +293,15 @@ autoPlanParams({
 /// monthly amount times the count (the quote's total payable). Keying
 /// the remaining off the principal instead made rated plans hit zero
 /// before their counter finished, so they could never complete.
+/// Pure integer rounding residue on an unrated plan is at most
+/// `totalCount ~/ 2` (whereas any rated fee adds at least `totalCount`),
+/// so differences within `totalCount ~/ 2` stick to `totalAmount`.
 int planObligation(InstallmentPlan p) {
   final byInstallments = p.installmentAmount * p.totalCount;
-  return byInstallments > p.totalAmount ? byInstallments : p.totalAmount;
+  if (byInstallments > p.totalAmount + (p.totalCount ~/ 2)) {
+    return byInstallments;
+  }
+  return p.totalAmount;
 }
 
 /// Remaining balance on an installment plan (never below zero).

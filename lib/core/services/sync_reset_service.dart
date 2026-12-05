@@ -121,6 +121,10 @@ class SyncResetService {
   /// outbox count.
   Future<int> _requeueAll() async {
     await db.transaction(() async {
+      // Storage objects were wiped (or partially wiped): clear remote_key
+      // so SyncPushService._ensurePhotoUploaded re-uploads the local files
+      // instead of assuming the deleted Storage objects still exist.
+      await db.customStatement('UPDATE transaction_photos SET remote_key = NULL');
       await db.resetSyncAfterRestore();
     });
     return db.outboxCount();

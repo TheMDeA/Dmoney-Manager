@@ -49,7 +49,7 @@ String formatMoney(int amount) =>
 /// count-up widgets' dot mask, shared so every hidden figure masks
 /// identically.
 String maskMoneyText(String formatted) =>
-    formatted.replaceAll(RegExp(r'[0-9.,]+$'), '••••••••');
+    formatted.replaceAll(RegExp(r'[0-9][0-9.,]*'), '••••••••');
 
 /// Formats a decimal number with the app language's decimal separator,
 /// e.g. 12.5 -> "12.5" in English, "12,5" in Bahasa Indonesia. (Money

@@ -739,6 +739,13 @@ class BackupService {
       'drive_auto_backup',
       'pinHash',
       'lockEnabled',
+      'syncDeviceId',
+      'syncPrefsUpdatedAt',
+      'syncAccountIds',
+      'syncInitialPushTotal',
+      'syncInitialPushSeeded',
+      'syncLastError',
+      'syncFailureMode',
     };
     for (final entry in map.entries) {
       final key = entry.key;

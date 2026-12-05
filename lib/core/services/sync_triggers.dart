@@ -143,6 +143,7 @@ class SyncTriggerService with WidgetsBindingObserver {
   void _schedule() => _scheduleDelayed(_debounce);
 
   void _scheduleDelayed(Duration delay) {
+    if (!_started) return;
     _debounceTimer?.cancel();
     _debounceTimer = Timer(delay, () {
       unawaited(_run());
@@ -204,10 +205,16 @@ class SyncTriggerService with WidgetsBindingObserver {
       if (await db.outboxCount() > 0) delay = _debounce;
     }
     // A chunked initial push spans cycles: keep scheduling
-    // follow-ups (debounced like any trigger) until the backlog
-    // drains. Steady state never has a marker, so this is a
-    // no-op outside an initial push.
-    if (orchestrator.initialPushPending) delay = _debounce;
+    // follow-ups (debounced like any trigger) while chunks are
+    // making clean progress. When a chunk fails (offline, auth,
+    // or per-row error), fall through to the retry-backoff logic
+    // below instead of spinning every 2 s.
+    if (orchestrator.initialPushPending &&
+        result != null &&
+        !result.hasFailures &&
+        result.pushed > 0) {
+      delay = _debounce;
+    }
     // A failed cycle otherwise schedules nothing — a timed-out
     // pull (or plain push) would sit dead until a manual resync,
     // a resume, or a local edit. Retry transient failures with

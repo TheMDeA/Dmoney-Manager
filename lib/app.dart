@@ -35,7 +35,7 @@ class MoneyManagerApp extends ConsumerWidget {
           final accent = accentById(accentId);
           return accent.color ??
               dynamicScheme?.primary ??
-              context.accent;
+              appAccents.first.color!;
         }
 
         return MaterialApp(

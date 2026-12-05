@@ -85,7 +85,8 @@ class SyncInitialPushService {
       ownerId: ownerId,
       photoGate: _photoGate,
     ).pushNow(maxEntries: chunkSize);
-    if (result.remaining == 0) {
+    if (result.remaining == 0 ||
+        (!result.hasFailures && result.pushed == 0 && result.skipped > 0)) {
       await AppPrefs.setSyncInitialPushTotal(null);
     }
     return result;

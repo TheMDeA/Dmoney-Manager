@@ -103,6 +103,7 @@ class SyncPushResult {
 
 typedef _PendingUpsert = ({
   SyncOutboxData entry,
+  List<int> outboxIds,
   Map<String, dynamic> payload,
   String hash,
 });
@@ -346,11 +347,20 @@ class SyncPushService {
           c.settled++;
           continue;
         }
-        upserts.add((
-          entry: entry,
-          payload: outcome.payload!,
-          hash: hash,
-        ));
+        final key = (entry.targetTable, entry.syncId);
+        final existingIdx = upserts.indexWhere(
+          (u) => (u.entry.targetTable, u.entry.syncId) == key,
+        );
+        if (existingIdx >= 0) {
+          upserts[existingIdx].outboxIds.add(entry.id);
+        } else {
+          upserts.add((
+            entry: entry,
+            outboxIds: [entry.id],
+            payload: outcome.payload!,
+            hash: hash,
+          ));
+        }
       }
 
       // Parents before children; queued order inside each table
@@ -566,7 +576,7 @@ class SyncPushService {
           await remote.upsert(table, [p.payload]);
           await _ackAndRecordHash(p);
           c.pushed++;
-          c.settled++;
+          c.settled += p.outboxIds.length;
         } on SyncFatalException {
           rethrow;
         } catch (e) {
@@ -584,7 +594,7 @@ class SyncPushService {
       return;
     }
     await db.transaction(() async {
-      await _ack([for (final p in group) p.entry.id]);
+      await _ack([for (final p in group) ...p.outboxIds]);
       for (final p in group) {
         await db.into(db.syncPushed).insertOnConflictUpdate(
           SyncPushedCompanion.insert(
@@ -596,7 +606,7 @@ class SyncPushService {
       }
     });
     c.pushed += group.length;
-    c.settled += group.length;
+    c.settled += group.fold<int>(0, (s, p) => s + p.outboxIds.length);
   }
 
   /// Tombstones one table's group, with the same per-row fallback.
@@ -693,7 +703,7 @@ class SyncPushService {
 
   Future<void> _ackAndRecordHash(_PendingUpsert p) async {
     await db.transaction(() async {
-      await _ack([p.entry.id]);
+      await _ack(p.outboxIds);
       await db.into(db.syncPushed).insertOnConflictUpdate(
         SyncPushedCompanion.insert(
           syncId: p.entry.syncId,

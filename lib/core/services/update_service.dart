@@ -232,9 +232,15 @@ Future<void> _downloadResumable(
           await _sendDownloadRequest(effectiveClient, apkUrl, startByte);
       if (res.statusCode == 206) {
         streamed = res; // Server honors resume.
+      } else if (res.statusCode == 200) {
+        // Server ignored the Range header and already sent the full body:
+        // reuse this stream from byte 0 instead of downloading twice.
+        await part.delete();
+        startByte = 0;
+        streamed = res;
       } else {
-        // 416 (nothing left) or the server ignored the Range header:
-        // discard the partial file and fall back to a fresh download.
+        // 416 (nothing left) or other error: discard the partial file and
+        // fall back to a fresh download.
         await res.stream.drain<void>();
         await part.delete();
         startByte = 0;
@@ -283,7 +289,8 @@ Future<void> _downloadResumable(
     final sink =
         part.openWrite(mode: resumed ? FileMode.append : FileMode.write);
     try {
-      await for (final chunk in streamed.stream) {
+      await for (final chunk
+          in streamed.stream.timeout(const Duration(seconds: 30))) {
         received += chunk.length;
         sink.add(chunk);
         report();
@@ -291,6 +298,12 @@ Future<void> _downloadResumable(
     } finally {
       reporter.cancel();
       await sink.close();
+    }
+    if (total > 0 && received < total) {
+      throw HttpException(
+        'Download incomplete ($received of $total bytes)',
+        uri: Uri.parse(apkUrl),
+      );
     }
   } finally {
     // Only close the client we created; an injected test client is owned

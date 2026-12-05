@@ -1237,6 +1237,8 @@ class AppDatabase extends _$AppDatabase {
     ];
     await customStatement('DELETE FROM sync_outbox');
     await customStatement('DELETE FROM sync_pushed');
+    await customStatement('DELETE FROM sync_conflicts');
+    await customStatement('DELETE FROM sync_dead_letters');
     for (final table in tables) {
       await customStatement(
         "INSERT INTO sync_outbox (target_table, sync_id, op) "
@@ -3009,19 +3011,31 @@ Future<DerivedReconcileResult> reconcileDerivedState() {
     }
     // Debts and repayments with no history entry still move the
     // wallet: createDebt / recordDebtPayment adjust the balance
-    // directly when recordAsTransaction is false. With a history
-    // entry the transaction row above already carries the effect,
-    // so those rows are skipped here — counting both would double
-    // the movement.
+    // directly when recordAsTransaction is false. Because updateDebt
+    // can toggle recordAsTransaction after payments already exist,
+    // check whether a linked transaction actually exists in allTxs
+    // rather than relying on the current flag — counting both would
+    // double the movement, and skipping an unrecorded payment would
+    // drop it.
+    final debtsWithCreationTx = <int>{};
+    final paymentsWithTx = <int>{};
+    for (final t in allTxs) {
+      if (t.debtId != null && t.debtPaymentId == null) {
+        debtsWithCreationTx.add(t.debtId!);
+      }
+      if (t.debtPaymentId != null) {
+        paymentsWithTx.add(t.debtPaymentId!);
+      }
+    }
     final debtById = {for (final d in allDebts) d.id: d};
     for (final d in allDebts) {
-      if (d.walletId != null && !d.recordAsTransaction) {
+      if (d.walletId != null && !debtsWithCreationTx.contains(d.id)) {
         addDelta(d.walletId, _debtWalletEffect(d.direction, d.amount));
       }
     }
     for (final p in allPayments) {
       final d = debtById[p.debtId];
-      if (p.walletId != null && d != null && !d.recordAsTransaction) {
+      if (p.walletId != null && d != null && !paymentsWithTx.contains(p.id)) {
         addDelta(p.walletId, _debtPaymentEffect(d.direction, p.amount));
       }
     }
@@ -4198,9 +4212,14 @@ Future<DerivedReconcileResult> reconcileDerivedState() {
         // (and re-logged) next launch instead of silently dropping
         // occurrences or blocking the batch.
         final wallet = await getWalletById(rule.walletId);
-        if (wallet != null &&
-            rule.kind == 'income' &&
-            wallet.kind == 'paylater') {
+        if (wallet == null) {
+          debugPrint(
+            'processDueRecurringTransactions: rule ${rule.id} skipped: '
+            'wallet ${rule.walletId} no longer exists',
+          );
+          continue;
+        }
+        if (rule.kind == 'income' && wallet.kind == 'paylater') {
           debugPrint(
             'processDueRecurringTransactions: rule ${rule.id} skipped: '
             'income to a paylater wallet is not allowed',
@@ -4238,19 +4257,23 @@ Future<DerivedReconcileResult> reconcileDerivedState() {
             due = _advanceRecurring(due, rule.frequency);
             guard++;
           }
-          await (update(
-            recurringTransactions,
-          )..where((r) => r.id.equals(rule.id))).write(
-            RecurringTransactionsCompanion(
-              nextDue: Value(due),
-              updatedAt: Value(DateTime.now()),
-            ),
-          );
-          // next_due syncs as a value (last-write-wins, see
-          // 0001_init.sql) — never recomputed, or a stale device
-          // would double-post an occurrence. P5 must pull before
-          // generation runs on launch.
-          await _enqueueOutbox('recurring_transactions', rule.syncId, 'update');
+          final expired = rule.endDate != null && due.isAfter(rule.endDate!);
+          if (count > 0 || expired) {
+            await (update(
+              recurringTransactions,
+            )..where((r) => r.id.equals(rule.id))).write(
+              RecurringTransactionsCompanion(
+                nextDue: Value(due),
+                active: expired ? const Value(false) : const Value.absent(),
+                updatedAt: Value(DateTime.now()),
+              ),
+            );
+            // next_due syncs as a value (last-write-wins, see
+            // 0001_init.sql) — never recomputed, or a stale device
+            // would double-post an occurrence. P5 must pull before
+            // generation runs on launch.
+            await _enqueueOutbox('recurring_transactions', rule.syncId, 'update');
+          }
           return count;
         });
       } catch (e, st) {
