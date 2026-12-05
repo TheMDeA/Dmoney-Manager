@@ -223,7 +223,7 @@ void main() {
     'server_updated_at': timestamp,
     'deleted_at': deletedAt,
     'transaction_id': txSyncId,
-    'path': 'receipts/test-owner/$txSyncId/$syncId.jpg',
+    'path': 'test-owner/$txSyncId/$syncId.jpg',
   };
 
   /// Seeds the parent chain a photo row needs to apply: account,
@@ -254,7 +254,7 @@ void main() {
       expect(result.pushed, 3);
       expect(result.failed, 0);
       final key =
-          'receipts/test-owner/${photo.txSyncId}/${photo.photoSyncId}.jpg';
+          'test-owner/${photo.txSyncId}/${photo.photoSyncId}.jpg';
       expect(key, photoObjectKey('test-owner', photo.txSyncId, photo.photoSyncId));
       expect(remote.objects[key], [1, 2, 3]);
       expect(remote.uploadCalls, 1);
@@ -373,7 +373,7 @@ void main() {
     test('lazy download on viewer miss, cached on the second view',
         () async {
       final remote = FakePhotoRemote();
-      remote.objects['receipts/test-owner/srv-tx-1/srv-photo-1.jpg'] =
+      remote.objects['test-owner/srv-tx-1/srv-photo-1.jpg'] =
           Uint8List.fromList([9, 8, 7]);
       await seedParents(remote, 'srv-tx-1');
       remote.seed('transaction_photos', [
@@ -403,7 +403,7 @@ void main() {
       final gone = photo.copyWith(
         path: '${root.path}/receipts/nope.jpg',
         remoteKey: const Value(
-          'receipts/test-owner/srv-tx-1/nope.jpg',
+          'test-owner/srv-tx-1/nope.jpg',
         ),
       );
       expect(await service.ensureLocalFile(gone), isFalse);
@@ -413,9 +413,9 @@ void main() {
     test('downloadMissingPhotos downloads the missing, skips the present, reports the failed',
         () async {
       final remote = FakePhotoRemote();
-      remote.objects['receipts/test-owner/srv-tx-1/srv-photo-1.jpg'] =
+      remote.objects['test-owner/srv-tx-1/srv-photo-1.jpg'] =
           Uint8List.fromList([1]);
-      remote.objects['receipts/test-owner/srv-tx-1/srv-photo-2.jpg'] =
+      remote.objects['test-owner/srv-tx-1/srv-photo-2.jpg'] =
           Uint8List.fromList([2]);
       // photo-3's object is absent on the server — it will fail.
       await seedParents(remote, 'srv-tx-1');
@@ -468,7 +468,7 @@ void main() {
       final gate = FakePhotoUploadGate(true);
       final photo = await addPhotoWithFile();
       final key =
-          'receipts/test-owner/${photo.txSyncId}/${photo.photoSyncId}.jpg';
+          'test-owner/${photo.txSyncId}/${photo.photoSyncId}.jpg';
 
       await pusher(remote, gate).pushNow();
       expect(remote.objects.containsKey(key), isTrue);
@@ -493,7 +493,7 @@ void main() {
     test('pull: a tombstoned photo deletes the local row, the file, and the object',
         () async {
       final remote = FakePhotoRemote();
-      final key = 'receipts/test-owner/srv-tx-1/srv-photo-1.jpg';
+      final key = 'test-owner/srv-tx-1/srv-photo-1.jpg';
       remote.objects[key] = Uint8List.fromList([9]);
       await seedParents(remote, 'srv-tx-1');
       remote.seed('transaction_photos', [

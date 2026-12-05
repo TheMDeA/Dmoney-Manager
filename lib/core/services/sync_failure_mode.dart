@@ -66,8 +66,16 @@ SyncFailureMode classifySyncError(Object? error) {
   }
   if (error is AuthException) return SyncFailureMode.authExpired;
   if (error is PostgrestException) {
-    final code = int.tryParse(error.code ?? '');
-    if (code == 401 || code == 403) return SyncFailureMode.authExpired;
+    final rawCode = error.code;
+    if (rawCode == '401' ||
+        rawCode == '403' ||
+        rawCode == '42501' ||
+        rawCode == 'PGRST301' ||
+        rawCode == 'PGRST302' ||
+        rawCode == 'PGRST303') {
+      return SyncFailureMode.authExpired;
+    }
+    final code = int.tryParse(rawCode ?? '');
     if (code == 502 || code == 503 || code == 504) {
       return SyncFailureMode.serverPaused;
     }

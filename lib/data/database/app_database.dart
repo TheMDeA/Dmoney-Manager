@@ -1221,19 +1221,19 @@ class AppDatabase extends _$AppDatabase {
   Future<void> resetSyncAfterRestore() async {
     const tables = [
       'accounts',
-      'wallets',
       'categories',
-      'category_keywords',
-      'recurring_transactions',
-      'transaction_templates',
-      'installment_plans',
-      'transactions',
-      'transaction_photos',
-      'budgets',
+      'wallets',
       'goals',
-      'goal_deposits',
+      'installment_plans',
       'debts',
       'debt_payments',
+      'goal_deposits',
+      'recurring_transactions',
+      'transaction_templates',
+      'budgets',
+      'transactions',
+      'category_keywords',
+      'transaction_photos',
     ];
     await customStatement('DELETE FROM sync_outbox');
     await customStatement('DELETE FROM sync_pushed');

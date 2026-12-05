@@ -173,7 +173,7 @@ void main() {
     expect(remote.wipeCalled, isTrue);
     expect(
       remote.wipePhotoKeys,
-      ['receipts/test-owner/$txSyncId/photo-1.jpg'],
+      ['test-owner/$txSyncId/photo-1.jpg'],
     );
     // The whole book was re-enqueued and the first cycle pushed it
     // (small book: one plain push, no chunking).

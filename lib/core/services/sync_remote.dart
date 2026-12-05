@@ -213,14 +213,17 @@ class SupabaseSyncRemote implements SyncRemote {
   ) {
     if (syncIds.isEmpty) return Future.value();
     final stamp = deletedAt.toUtc().toIso8601String();
+    // UPDATE (never UPSERT): Postgres validates NOT NULL columns on
+    // the INSERT tuple before checking ON CONFLICT, so a partial
+    // upsert with only sync_id/deleted_at/owner_id fails 23502 even
+    // when the row exists. UPDATE is scoped by RLS (auth.uid() =
+    // owner_id), bumps server_updated_at via the BEFORE UPDATE
+    // trigger, and is a safe no-op if the row is already gone.
     return _guard<void>(
-      () => _client.from(table).upsert(
-        [
-          for (final id in syncIds)
-            {'sync_id': id, 'deleted_at': stamp, 'owner_id': ownerId},
-        ],
-        onConflict: 'sync_id',
-      ),
+      () => _client
+          .from(table)
+          .update({'deleted_at': stamp})
+          .inFilter('sync_id', syncIds),
     );
   }
 
@@ -385,7 +388,7 @@ class SupabaseSyncRemote implements SyncRemote {
             () => _client
                 .from(table)
                 .update({column: null})
-                .neq('sync_id', ''),
+                .not('sync_id', 'is', null),
           );
         case WipeDeleteTable(
           :final table,
@@ -395,13 +398,20 @@ class SupabaseSyncRemote implements SyncRemote {
           var count = 0;
           if (childrenFirst) {
             final children = await _guard(
-              () =>
-                  _client.from(table).delete().not('parent_id', 'is', null),
+              () => _client
+                  .from(table)
+                  .delete()
+                  .not('parent_id', 'is', null)
+                  .select(filterColumn),
             );
             count += (children as List).length;
           }
           final rows = await _guard(
-            () => _client.from(table).delete().neq(filterColumn, ''),
+            () => _client
+                .from(table)
+                .delete()
+                .not(filterColumn, 'is', null)
+                .select(filterColumn),
           );
           count += (rows as List).length;
           deleted[table] = count;
@@ -410,9 +420,6 @@ class SupabaseSyncRemote implements SyncRemote {
     // Receipt photos: best-effort — a missing object is a no-op
     // and a Storage failure must not fail the wipe (the rows are
     // already gone; an orphaned object is invisible to the app).
-    // The count is reported honestly: 0 removed with keys present
-    // means the Storage policy is still blocking the client
-    // (audit #1 — the `receipts/` key prefix).
     var photosRemoved = 0;
     for (final key in photoKeys) {
       try {
@@ -429,20 +436,27 @@ class SupabaseSyncRemote implements SyncRemote {
     );
   }
 
-  /// Runs a Supabase call, classifying failures: auth (401/403) and
+  /// Runs a Supabase call, classifying failures: auth (401/403,
+  /// PostgREST JWT errors PGRST301-303, Postgres RLS 42501) and
   /// transport errors abort the run; data errors (PostgREST 400/409,
   /// FK violations, …) rethrow unchanged for the per-row fallback.
   Future<T> _guard<T>(Future<T> Function() call) async {
     try {
       return await call().timeout(_requestTimeout);
     } on PostgrestException catch (e) {
-      final code = int.tryParse(e.code ?? '');
-      if (code == 401 || code == 403) {
+      final rawCode = e.code;
+      if (rawCode == '401' ||
+          rawCode == '403' ||
+          rawCode == '42501' ||
+          rawCode == 'PGRST301' ||
+          rawCode == 'PGRST302' ||
+          rawCode == 'PGRST303') {
         throw SyncFatalException(
           'Supabase rejected the request (${e.code}): ${e.message}',
           e,
         );
       }
+      final code = int.tryParse(rawCode ?? '');
       // The service is unavailable (502/503/504 — a paused
       // free-tier project answers 503): abort the run like any
       // other transport failure. Retrying per row would fail the

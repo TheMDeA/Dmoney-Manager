@@ -201,6 +201,16 @@ class SyncPushService {
           ..orderBy([(o) => OrderingTerm.asc(o.id)]))
         .get();
     if (allEntries.isEmpty) return const SyncPushResult();
+    // Parents before children across the entire outbox (not just
+    // inside each 100-row batch), so a chunked initial push or
+    // restore never sends transactions before their wallets,
+    // categories, debts, or installment plans.
+    allEntries.sort((a, b) {
+      final byTable =
+          (_tablePriority[a.targetTable] ?? 99) -
+          (_tablePriority[b.targetTable] ?? 99);
+      return byTable != 0 ? byTable : a.id.compareTo(b.id);
+    });
     final entries = maxEntries == null
         ? allEntries
         : allEntries.take(maxEntries).toList();
@@ -357,6 +367,23 @@ class SyncPushService {
       final upsertGroups = <String, List<_PendingUpsert>>{};
       for (final u in upserts) {
         upsertGroups.putIfAbsent(u.entry.targetTable, () => []).add(u);
+      }
+      // Within self-referencing tables, rows without a parent/transfer
+      // link must precede rows that reference them (mirrors
+      // orderPageForApply on the pull side).
+      for (final entry in upsertGroups.entries) {
+        final selfKey = switch (entry.key) {
+          'categories' => 'parent_id',
+          'transactions' => 'transfer_id',
+          _ => null,
+        };
+        if (selfKey != null) {
+          entry.value.sort((a, b) {
+            final aHasRef = a.payload[selfKey] != null ? 1 : 0;
+            final bHasRef = b.payload[selfKey] != null ? 1 : 0;
+            return aHasRef - bHasRef;
+          });
+        }
       }
       final tombstoneGroups = <String, List<SyncOutboxData>>{};
       for (final e in tombstones) {
@@ -615,6 +642,7 @@ class SyncPushService {
             await _ackTombstone(e);
             c.droppedNeverPushed++;
             c.settled++;
+            continue;
           }
           // Stays queued and unsettled — counted as failed.
           // Keep the first failure's identity for the log and

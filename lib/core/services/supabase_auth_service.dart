@@ -30,7 +30,12 @@ class SupabaseAuthService {
   /// One-time SDK setup: Google sign-in + Supabase client. Also
   /// restores a persisted Supabase session, if one exists. Safe to
   /// call repeatedly; never shows auth UI.
-  static Future<void> init() => _initFuture ??= _init();
+  static Future<void> init() {
+    return _initFuture ??= _init().catchError((Object e, StackTrace st) {
+      _initFuture = null;
+      Error.throwWithStackTrace(e, st);
+    });
+  }
 
   static Future<void> _init() async {
     // Same call (same args) as DriveBackupService._init: the platform

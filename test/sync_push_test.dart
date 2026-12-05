@@ -391,6 +391,7 @@ void main() {
       expect(result.droppedNeverPushed, 1);
       expect(result.pushed, 0);
       expect(result.failed, 0);
+      expect(result.firstFailure, isNull);
       expect(await outboxCount(), 0);
     });
   });
@@ -456,7 +457,7 @@ void main() {
       // 3 entries: wallet + expense + photo.
       expect(result.pushed, 3);
       expect(result.failed, 0);
-      final key = 'receipts/test-owner/$txSyncId/${photo.syncId}.jpg';
+      final key = 'test-owner/$txSyncId/${photo.syncId}.jpg';
       expect(remote.objects[key], [1, 2, 3]);
       expect(remote.uploadCalls, 1);
       final photoUpsert = remote.upserts

@@ -277,7 +277,7 @@ void main() {
     'server_updated_at': timestamp,
     'deleted_at': deletedAt,
     'transaction_id': txSyncId,
-    'path': 'receipts/test-owner/$txSyncId/$syncId.jpg',
+    'path': 'test-owner/$txSyncId/$syncId.jpg',
   };
 
   group('pull applies rows and advances the cursor', () {
@@ -993,7 +993,7 @@ void main() {
       expect(photos.single.syncId, 'srv-photo-1');
       expect(
         photos.single.remoteKey,
-        'receipts/test-owner/srv-tx-1/srv-photo-1.jpg',
+        'test-owner/srv-tx-1/srv-photo-1.jpg',
       );
       expect(photos.single.path, '${root.path}/receipts/srv-photo-1.jpg');
       // Lazy (§9): the row applies with no bytes on disk — the

@@ -469,6 +469,9 @@ void main() {
       // Server prefs were adopted.
       expect(AppPrefs.currencyCode, 'USD');
       expect(AppPrefs.languageCode, 'en');
+      // Initial push is marked seeded so the next cycle does not
+      // re-upload every pulled row back to Supabase.
+      expect(AppPrefs.syncInitialPushSeeded, isTrue);
     });
 
     test('checkFirstRun offers only when local is empty', () async {

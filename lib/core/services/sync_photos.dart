@@ -18,8 +18,10 @@ import 'package:dmoney_manager/data/database/app_database.dart';
 
 /// Object key for a receipt photo in the `receipts` bucket. The server
 /// row's `path` stores exactly this key, never a device-local path.
+/// The first folder segment MUST be `ownerId` so the Storage RLS policy
+/// `(storage.foldername(name))[1] = auth.uid()::text` grants access.
 String photoObjectKey(String ownerId, String txSyncId, String photoSyncId) =>
-    'receipts/$ownerId/$txSyncId/$photoSyncId.jpg';
+    '$ownerId/$txSyncId/$photoSyncId.jpg';
 
 /// Whether receipt-photo uploads may run right now. Injectable so
 /// tests can drive the Wi-Fi gate without a radio.

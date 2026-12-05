@@ -1,3 +1,4 @@
+import 'package:dmoney_manager/core/services/app_prefs.dart';
 import 'package:dmoney_manager/core/services/backup_service.dart';
 import 'package:dmoney_manager/core/services/sync_failure_mode.dart';
 import 'package:dmoney_manager/core/services/sync_orchestrator.dart';
@@ -159,6 +160,10 @@ class SyncFirstRunService {
         ownerId: ownerId,
       ).pullNow();
       if (pull.error != null) throw pull.error!;
+      // The local book now mirrors the server; mark the initial push
+      // as already seeded so the next sync cycle does not re-enqueue
+      // and re-upload every pulled row.
+      await AppPrefs.setSyncInitialPushSeeded(true);
       onStep?.call('prefs');
       final prefs = await orchestrator.prefsService.syncPrefs(ownerId);
       // The heartbeat marks this device as seen with its new data.
