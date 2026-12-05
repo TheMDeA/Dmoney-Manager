@@ -3385,6 +3385,22 @@ class AppLocalizationsEn extends AppLocalizations {
   String get recurringWalletLabel => 'Wallet';
 
   @override
+  String get onboardRestoreOnlineSync => 'RESTORE FROM ONLINE SYNC';
+
+  @override
+  String get onboardRestoreOnlineSyncChecking => 'Checking cloud data…';
+
+  @override
+  String get onboardRestoreOnlineSyncDownloading => 'Downloading your data…';
+
+  @override
+  String get onboardRestoreOnlineSyncEmpty =>
+      'No synced data found for this Google account.';
+
+  @override
+  String get onboardRestoreOnlineSyncSigningIn => 'Signing in with Google…';
+
+  @override
   String get syncSettingsPhotosMobileSubtitle =>
       'Off: upload receipt photos on Wi-Fi only';
 

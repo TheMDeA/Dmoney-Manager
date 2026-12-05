@@ -3374,6 +3374,22 @@ class AppLocalizationsId extends AppLocalizations {
   String get recurringWalletLabel => 'Dompet';
 
   @override
+  String get onboardRestoreOnlineSync => 'PULIHKAN DARI SINKRONISASI ONLINE';
+
+  @override
+  String get onboardRestoreOnlineSyncChecking => 'Memeriksa data cloud…';
+
+  @override
+  String get onboardRestoreOnlineSyncDownloading => 'Mengunduh data kamu…';
+
+  @override
+  String get onboardRestoreOnlineSyncEmpty =>
+      'Tidak ada data tersinkronisasi untuk akun Google ini.';
+
+  @override
+  String get onboardRestoreOnlineSyncSigningIn => 'Masuk dengan Google…';
+
+  @override
   String get syncSettingsPhotosMobileSubtitle =>
       'Mati: unggah foto struk hanya lewat Wi-Fi';
 

@@ -939,6 +939,11 @@
   "recurringValidationEndBefore": "Tanggal berakhir sebelum tanggal jatuh tempo pertama",
   "recurringValidationMissing": "Masukkan nominal, kategori, dan dompet",
   "recurringWalletLabel": "Dompet",
+  "onboardRestoreOnlineSync": "PULIHKAN DARI SINKRONISASI ONLINE",
+  "onboardRestoreOnlineSyncChecking": "Memeriksa data cloud…",
+  "onboardRestoreOnlineSyncDownloading": "Mengunduh data kamu…",
+  "onboardRestoreOnlineSyncEmpty": "Tidak ada data tersinkronisasi untuk akun Google ini.",
+  "onboardRestoreOnlineSyncSigningIn": "Masuk dengan Google…",
   "syncSettingsPhotosMobileSubtitle": "Mati: unggah foto struk hanya lewat Wi-Fi",
   "syncSettingsPhotosMobileTitle": "Unggah foto struk lewat data seluler"
 }

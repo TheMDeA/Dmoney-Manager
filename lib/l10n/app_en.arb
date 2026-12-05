@@ -1079,6 +1079,11 @@
   "recurringValidationEndBefore": "End date is before the first due date",
   "recurringValidationMissing": "Enter an amount, category and wallet",
   "recurringWalletLabel": "Wallet",
+  "onboardRestoreOnlineSync": "RESTORE FROM ONLINE SYNC",
+  "onboardRestoreOnlineSyncChecking": "Checking cloud data…",
+  "onboardRestoreOnlineSyncDownloading": "Downloading your data…",
+  "onboardRestoreOnlineSyncEmpty": "No synced data found for this Google account.",
+  "onboardRestoreOnlineSyncSigningIn": "Signing in with Google…",
   "syncSettingsPhotosMobileSubtitle": "Off: upload receipt photos on Wi-Fi only",
   "syncSettingsPhotosMobileTitle": "Upload receipt photos on mobile data"
 }

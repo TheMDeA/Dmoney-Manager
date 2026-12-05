@@ -5731,6 +5731,36 @@ abstract class AppLocalizations {
   /// **'Wallet'**
   String get recurringWalletLabel;
 
+  /// No description provided for @onboardRestoreOnlineSync.
+  ///
+  /// In en, this message translates to:
+  /// **'RESTORE FROM ONLINE SYNC'**
+  String get onboardRestoreOnlineSync;
+
+  /// No description provided for @onboardRestoreOnlineSyncChecking.
+  ///
+  /// In en, this message translates to:
+  /// **'Checking cloud data…'**
+  String get onboardRestoreOnlineSyncChecking;
+
+  /// No description provided for @onboardRestoreOnlineSyncDownloading.
+  ///
+  /// In en, this message translates to:
+  /// **'Downloading your data…'**
+  String get onboardRestoreOnlineSyncDownloading;
+
+  /// No description provided for @onboardRestoreOnlineSyncEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No synced data found for this Google account.'**
+  String get onboardRestoreOnlineSyncEmpty;
+
+  /// No description provided for @onboardRestoreOnlineSyncSigningIn.
+  ///
+  /// In en, this message translates to:
+  /// **'Signing in with Google…'**
+  String get onboardRestoreOnlineSyncSigningIn;
+
   /// No description provided for @syncSettingsPhotosMobileSubtitle.
   ///
   /// In en, this message translates to:

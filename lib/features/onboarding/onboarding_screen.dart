@@ -9,6 +9,8 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../../core/services/app_prefs.dart';
 import '../../core/services/backup_service.dart';
+import '../../core/services/supabase_auth_service.dart';
+import '../../core/services/sync_first_run.dart';
 import '../../core/theme/app_colors.dart';
 import '../tour/feature_tour_screen.dart';import '../../core/theme/app_motion.dart';
 import '../../core/theme/app_accents.dart';
@@ -506,6 +508,7 @@ class _RestoreSheet extends ConsumerStatefulWidget {
 
 class _RestoreSheetState extends ConsumerState<_RestoreSheet> {
   bool _busy = false;
+  String? _status;
   String? _error;
 
   @override
@@ -552,12 +555,25 @@ class _RestoreSheetState extends ConsumerState<_RestoreSheet> {
           ],
           const SizedBox(height: 20),
           if (_busy)
-            const CircularProgressIndicator()
-          else
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const CircularProgressIndicator(),
+                if (_status != null) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    _status!,
+                    style: const TextStyle(color: AppColors.textMuted),
+                  ),
+                ],
+              ],
+            )
+          else ...[
             SizedBox(
               width: double.infinity,
-              child: FilledButton(
-                onPressed: _pickAndRestore,
+              child: FilledButton.icon(
+                onPressed: _restoreFromOnlineSync,
+                icon: const Icon(Icons.cloud_download_outlined, size: 20),
                 style: FilledButton.styleFrom(
                   backgroundColor: context.accent,
                   foregroundColor: AppColors.bgBase,
@@ -565,17 +581,82 @@ class _RestoreSheetState extends ConsumerState<_RestoreSheet> {
                     borderRadius: BorderRadius.circular(28),
                   ),
                   textStyle: const TextStyle(
-                    fontSize: 15,
+                    fontSize: 14,
                     fontWeight: FontWeight.w700,
-                    letterSpacing: 0.8,
+                    letterSpacing: 0.6,
+                  ),
+                ),
+                label: Text(l10n.onboardRestoreOnlineSync),
+              ),
+            ),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton(
+                onPressed: _pickAndRestore,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.textPrimary,
+                  side: const BorderSide(color: AppColors.hairline),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(28),
+                  ),
+                  textStyle: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.6,
                   ),
                 ),
                 child: Text(l10n.onboardChooseBackupFile),
               ),
             ),
+          ],
         ],
       ),
     );
+  }
+
+  Future<void> _restoreFromOnlineSync() async {
+    final l10n = AppLocalizations.of(context)!;
+    setState(() {
+      _busy = true;
+      _error = null;
+      _status = l10n.onboardRestoreOnlineSyncSigningIn;
+    });
+    try {
+      await SupabaseAuthService.signInWithGoogle();
+      if (!mounted) return;
+      setState(() => _status = l10n.onboardRestoreOnlineSyncChecking);
+      final db = ref.read(databaseProvider);
+      final orchestrator = ref.read(syncOrchestratorProvider);
+      final firstRun = SyncFirstRunService(db: db, orchestrator: orchestrator);
+      final preview = await firstRun.fetchPreview();
+      if (!mounted) return;
+      if (preview.total == 0) {
+        setState(() => _error = l10n.onboardRestoreOnlineSyncEmpty);
+        return;
+      }
+      setState(() => _status = l10n.onboardRestoreOnlineSyncDownloading);
+      final result = await firstRun.runMigration();
+      if (result.prefs.languageChanged) {
+        await ref
+            .read(appLocaleProvider.notifier)
+            .setLanguage(AppPrefs.languageCode);
+      }
+      if (!mounted) return;
+      widget.onRestored();
+    } catch (e) {
+      debugPrint('Onboarding online sync restore failed: $e');
+      if (mounted) {
+        setState(() => _error = '${l10n.syncSettingsSignInFailed}: $e');
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _status = null;
+        });
+      }
+    }
   }
 
   Future<void> _pickAndRestore() async {
@@ -586,18 +667,22 @@ class _RestoreSheetState extends ConsumerState<_RestoreSheet> {
     if (picked == null || picked.path == null) return;
     setState(() {
       _busy = true;
+      _status = null;
       _error = null;
     });
     try {
       final db = ref.read(databaseProvider);
       await BackupService.restoreBackup(db, File(picked.path!));
+      if (!mounted) return;
       widget.onRestored();
     } on BackupException catch (e) {
-      setState(() => _error = e.message);
+      if (mounted) setState(() => _error = e.message);
     } catch (_) {
-      setState(
-        () => _error = AppLocalizations.of(context)!.onboardRestoreFailed,
-      );
+      if (mounted) {
+        setState(
+          () => _error = AppLocalizations.of(context)!.onboardRestoreFailed,
+        );
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
