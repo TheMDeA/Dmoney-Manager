@@ -45,10 +45,19 @@ class SupabaseAuthService {
     await GoogleSignIn.instance.initialize(
       serverClientId: DriveBackupService.serverClientId,
     );
-    await Supabase.initialize(
-      url: SupabaseConfig.projectUrl,
-      publishableKey: SupabaseConfig.anonKey,
-    );
+    var alreadyInitialised = false;
+    try {
+      Supabase.instance.client;
+      alreadyInitialised = true;
+    } catch (_) {
+      alreadyInitialised = false;
+    }
+    if (!alreadyInitialised) {
+      await Supabase.initialize(
+        url: SupabaseConfig.projectUrl,
+        publishableKey: SupabaseConfig.anonKey,
+      );
+    }
   }
 
   static SupabaseClient get _client => Supabase.instance.client;

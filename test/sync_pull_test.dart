@@ -521,7 +521,9 @@ void main() {
             amount: 1000 + i,
           ),
       ]);
-      remote.failPullOnCall = 5;
+      // 14 first-page pulls (accounts + 13 parallel) + wallets page 2
+      // = 15 calls, so wallets page 3 is call 16.
+      remote.failPullOnCall = 16;
       remote.failPullError = SyncFatalException(
         'pull timed out',
         TimeoutException('pull timed out'),

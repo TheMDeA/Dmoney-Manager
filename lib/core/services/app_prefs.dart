@@ -181,6 +181,13 @@ class AppPrefs {
       ? _p.remove('syncPrefsUpdatedAt')
       : _p.setString('syncPrefsUpdatedAt', stamp);
 
+  /// Whether receipt photo uploads may run on mobile data (default
+  /// false: Wi-Fi only). Device-local preference.
+  static bool get syncPhotosOnMobileData =>
+      _p.getBool('syncPhotosOnMobileData') ?? false;
+  static Future<void> setSyncPhotosOnMobileData(bool v) =>
+      _p.setBool('syncPhotosOnMobileData', v);
+
   // ----------------------------- notifications ----------------------------
   static bool get budgetAlerts => _p.getBool('notifBudgetAlerts') ?? true;
   static Future<void> setBudgetAlerts(bool v) =>

@@ -232,6 +232,9 @@ class SyncPushService {
         start,
         min(start + batchSize, entries.length),
       );
+      final chunkHashes = await _pushedHashesFor([
+        for (final e in chunk) e.syncId,
+      ]);
       final upserts = <_PendingUpsert>[];
       final tombstones = <SyncOutboxData>[];
 
@@ -261,7 +264,7 @@ class SyncPushService {
           // Falls through to the generic serialise path below.
         }
         if (entry.op == 'delete') {
-          final pushedHash = await _pushedHash(entry.syncId);
+          final pushedHash = chunkHashes[entry.syncId];
           if (pushedHash == null) {
             // Created and deleted before its first push: the server
             // never saw the row, so there is nothing to tombstone.
@@ -336,7 +339,7 @@ class SyncPushService {
           continue;
         }
         final hash = payloadHash(outcome.payload!);
-        final stored = await _pushedHash(entry.syncId);
+        final stored = chunkHashes[entry.syncId];
         if (stored == hash) {
           // Unchanged since the last push — ack without a server
           // call, or the server trigger would bump
@@ -729,11 +732,12 @@ class SyncPushService {
     )..where((o) => o.id.isIn(outboxIds))).go();
   }
 
-  Future<String?> _pushedHash(String syncId) async {
-    final row = await (db.select(
+  Future<Map<String, String>> _pushedHashesFor(List<String> syncIds) async {
+    if (syncIds.isEmpty) return const {};
+    final rows = await (db.select(
       db.syncPushed,
-    )..where((p) => p.syncId.equals(syncId))).getSingleOrNull();
-    return row?.hash;
+    )..where((p) => p.syncId.isIn(syncIds))).get();
+    return {for (final r in rows) r.syncId: r.hash};
   }
 
   /// Records that a sync ran (even one that pushed nothing — an

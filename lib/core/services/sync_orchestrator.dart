@@ -203,26 +203,32 @@ class SyncOrchestrator {
     } catch (e) {
       pull = SyncPullResult(error: e);
     }
-    // Prefs are best-effort and never fail the cycle — including
-    // a remote that cannot even be built (Supabase not
-    // initialised): the data sync already ran, so a prefs failure
-    // is reported, never thrown.
-    SyncPrefsResult prefs;
-    try {
-      prefs = await prefsService.syncPrefs(ownerId);
-    } catch (_) {
-      prefs = const SyncPrefsResult(serverUnreachable: true);
+    // Prefs and heartbeat are best-effort and independent of each
+    // other: run them in parallel when the data cycle was clean to
+    // save a round-trip.
+    Future<SyncPrefsResult> runPrefs() async {
+      try {
+        return await prefsService.syncPrefs(ownerId);
+      } catch (_) {
+        return const SyncPrefsResult(serverUnreachable: true);
+      }
     }
-    // Heartbeat only after a clean cycle — a device that only ever
-    // fails should not look freshly seen. Best-effort like prefs:
-    // a heartbeat that cannot run must not fail the cycle.
-    if (!push.hasFailures && !pull.hasFailures) {
+
+    Future<void> runHeartbeat() async {
+      if (push.hasFailures || pull.hasFailures) return;
       try {
         await deviceService.heartbeat(ownerId);
       } catch (_) {
-        // Best-effort: see above.
+        // Best-effort: a device that only ever fails should not
+        // look freshly seen, and a failed heartbeat never fails
+        // the cycle.
       }
     }
+
+    final prefsFuture = runPrefs();
+    final heartbeatFuture = runHeartbeat();
+    final prefs = await prefsFuture;
+    await heartbeatFuture;
     final result = SyncCycleResult(push: push, pull: pull, prefs: prefs);
     // Named failure mode (§12) + raw message for the status UI,
     // and one log row for the run. All best-effort: logging must

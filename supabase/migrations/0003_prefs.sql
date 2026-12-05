@@ -37,6 +37,11 @@ returns trigger
 language plpgsql
 as $$
 begin
+  if (to_jsonb(new) - 'server_updated_at')
+     is not distinct from (to_jsonb(old) - 'server_updated_at') then
+    new.server_updated_at = old.server_updated_at;
+    return new;
+  end if;
   new.server_updated_at = now();
   return new;
 end;

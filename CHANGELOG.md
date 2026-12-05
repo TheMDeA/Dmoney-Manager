@@ -1,5 +1,13 @@
 ## [3.0.7] - 2026-12-05
 
+### Added
+- Optional toggle in Settings → Online sync to allow uploading receipt photos on mobile data (off by default, Wi-Fi only).
+
+### Changed
+- Online sync pulls all 14 tables concurrently for the first page, batch-loads pushed hashes per chunk, runs prefs + device heartbeat in parallel, counts pending outbox entries via SQL `COUNT(*)`, and fetches first-run previews in parallel — making idle and incremental syncs significantly faster.
+- Online sync sign-in now shows the actual error detail if sign-in fails instead of a generic message, and guards against duplicate Supabase initialization on retry.
+- Supabase's `set_server_updated_at()` trigger now skips bumping timestamps on no-op updates, avoiding unnecessary re-pulls on other devices.
+
 ### Fixed
 - Google Drive automatic backups now properly update the existing cloud backup file instead of failing silently after the first run.
 - Adding a new debt on the Debts screen no longer crashes while outstanding totals refresh.

@@ -3372,4 +3372,12 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get recurringWalletLabel => 'Dompet';
+
+  @override
+  String get syncSettingsPhotosMobileSubtitle =>
+      'Mati: unggah foto struk hanya lewat Wi-Fi';
+
+  @override
+  String get syncSettingsPhotosMobileTitle =>
+      'Unggah foto struk lewat data seluler';
 }

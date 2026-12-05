@@ -938,5 +938,7 @@
   "recurringTitle": "Transaksi berulang",
   "recurringValidationEndBefore": "Tanggal berakhir sebelum tanggal jatuh tempo pertama",
   "recurringValidationMissing": "Masukkan nominal, kategori, dan dompet",
-  "recurringWalletLabel": "Dompet"
+  "recurringWalletLabel": "Dompet",
+  "syncSettingsPhotosMobileSubtitle": "Mati: unggah foto struk hanya lewat Wi-Fi",
+  "syncSettingsPhotosMobileTitle": "Unggah foto struk lewat data seluler"
 }

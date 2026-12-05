@@ -1267,8 +1267,10 @@ class AppDatabase extends _$AppDatabase {
   /// Watches the number of pending outbox entries (P5 status UI +
   /// the save trigger). The outbox is small, so counting the
   /// watched rows is cheaper than a selectOnly count query.
-  Stream<int> watchOutboxCount() =>
-      select(syncOutbox).watch().map((rows) => rows.length);
+  Stream<int> watchOutboxCount() => customSelect(
+    'SELECT COUNT(*) AS c FROM sync_outbox',
+    readsFrom: {syncOutbox},
+  ).watchSingle().map((row) => row.read<int>('c'));
 
   /// Wipes every synced table for a first-run migration (P5, §11):
   /// children first, then the outbox, the pushed-hash log and the

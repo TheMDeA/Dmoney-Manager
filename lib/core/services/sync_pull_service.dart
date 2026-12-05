@@ -234,15 +234,27 @@ class SyncPullService {
     var stopped = false;
 
     try {
+      // Pre-load per-table starting cursors once.
+      final startCursors = <String, String?>{};
       for (final table in _pullTables) {
-        if (stopped) break;
-        // A table without its own cursor falls back to the
-        // global one — the v20 upgrade path, and tables the
-        // server has never returned a row for. The global
-        // cursor is a valid lower bound for every table: it
-        // only ever advanced on a fully clean pull.
-        final tableStartCursor =
+        startCursors[table] =
             await db.pullCursorFor(table) ?? globalStartCursor;
+      }
+
+      // Parallel first-page prefetch for tables 1..N once `accounts`
+      // succeeds: failing fast on `accounts` avoids blasting 14
+      // requests when offline or auth-expired, while fetching the
+      // remaining 13 tables concurrently cuts idle/incremental sync
+      // from 14× RTT down to ~2× RTT. When `shouldStop` is set (the
+      // bounded launch pull), pull sequentially so it can stop
+      // immediately between any two pages.
+      Map<String, ({List<Map<String, dynamic>>? page, Object? error})>?
+          prefetched;
+
+      for (var tIdx = 0; tIdx < _pullTables.length; tIdx++) {
+        if (stopped) break;
+        final table = _pullTables[tIdx];
+        final tableStartCursor = startCursors[table];
         c = _PullCounters();
         currentMerged = false;
         var tableCursor = tableStartCursor;
@@ -252,12 +264,19 @@ class SyncPullService {
             stopped = true;
             break;
           }
-          final page = await remote.pull(
-            table,
-            tableStartCursor,
-            offset,
-            pageSize,
-          );
+          List<Map<String, dynamic>> page;
+          if (offset == 0 && prefetched != null && prefetched.containsKey(table)) {
+            final res = prefetched[table]!;
+            if (res.error != null) throw res.error!;
+            page = res.page!;
+          } else {
+            page = await remote.pull(
+              table,
+              tableStartCursor,
+              offset,
+              pageSize,
+            );
+          }
           if (page.isEmpty) break;
           c.pulled += page.length;
           final photoObjectsToDelete = <String>[];
@@ -305,6 +324,24 @@ class SyncPullService {
         }
         _mergeInto(totals, c);
         currentMerged = true;
+        if (tIdx == 0 && !stopped && shouldStop == null && _pullTables.length > 1) {
+          final rest = _pullTables.sublist(1);
+          Future<({List<Map<String, dynamic>>? page, Object? error})> fetchOne(
+            String t,
+          ) async {
+            try {
+              final p = await remote.pull(t, startCursors[t], 0, pageSize);
+              return (page: p, error: null);
+            } catch (e) {
+              return (page: null, error: e);
+            }
+          }
+
+          final results = await Future.wait([for (final t in rest) fetchOne(t)]);
+          prefetched = {
+            for (var i = 0; i < rest.length; i++) rest[i]: results[i],
+          };
+        }
       }
     } catch (e) {
       // A failed fetch or a failed page aborts the run. Pages

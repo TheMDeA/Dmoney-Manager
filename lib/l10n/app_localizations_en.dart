@@ -3383,4 +3383,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get recurringWalletLabel => 'Wallet';
+
+  @override
+  String get syncSettingsPhotosMobileSubtitle =>
+      'Off: upload receipt photos on Wi-Fi only';
+
+  @override
+  String get syncSettingsPhotosMobileTitle =>
+      'Upload receipt photos on mobile data';
 }

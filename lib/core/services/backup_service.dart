@@ -746,6 +746,7 @@ class BackupService {
       'syncInitialPushSeeded',
       'syncLastError',
       'syncFailureMode',
+      'syncPhotosOnMobileData',
     };
     for (final entry in map.entries) {
       final key = entry.key;

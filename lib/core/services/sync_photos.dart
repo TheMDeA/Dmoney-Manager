@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 
+import 'package:dmoney_manager/core/services/app_prefs.dart';
 import 'package:dmoney_manager/core/services/sync_remote.dart';
 import 'package:dmoney_manager/data/database/app_database.dart';
 
@@ -9,7 +10,8 @@ import 'package:dmoney_manager/data/database/app_database.dart';
 /// Wi-Fi-only upload gate (idea #4), and lazy download.
 ///
 /// Row vs bytes (§9): a `transaction_photos` row syncs like any other
-/// row on any connection; only the FILE bytes wait for Wi-Fi on upload.
+/// row on any connection; only the FILE bytes wait for Wi-Fi on upload
+/// (unless the user enables mobile-data photo uploads in Settings).
 /// Downloads are lazy — the row applies with [TransactionPhoto.remoteKey]
 /// recorded and the local file fetched on demand when the user opens the
 /// photo — so a first sync on a new device never stalls on megabytes of
@@ -29,15 +31,17 @@ abstract class PhotoUploadGate {
   Future<bool> get canUploadPhotos;
 }
 
-/// The real gate over connectivity_plus (idea #4, v1): Wi-Fi only.
-/// Strictly Wi-Fi — ethernet/VPN do not count, and there is no
-/// mobile-data toggle yet (a one-line setting later if wanted).
-/// [ConnectivityResult.none] is in the list only when offline, so a
-/// plain `contains(wifi)` check covers the offline case too.
+/// The real gate over connectivity_plus (idea #4): Wi-Fi only by
+/// default, or any active connection when [AppPrefs.syncPhotosOnMobileData]
+/// is enabled. [ConnectivityResult.none] is in the list only when offline.
 class ConnectivityPhotoUploadGate implements PhotoUploadGate {
   @override
   Future<bool> get canUploadPhotos async {
     final results = await Connectivity().checkConnectivity();
+    if (results.isEmpty || results.contains(ConnectivityResult.none)) {
+      return false;
+    }
+    if (AppPrefs.syncPhotosOnMobileData) return true;
     return results.contains(ConnectivityResult.wifi);
   }
 }

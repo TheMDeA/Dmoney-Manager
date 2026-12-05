@@ -84,11 +84,15 @@ class SyncFirstRunService {
   /// Server row counts per table. Throws for auth/transport
   /// failures — without the counts there is nothing to confirm.
   Future<SyncPreview> fetchPreview() async {
-    final counts = <String, int>{};
-    for (final table in previewTables) {
-      counts[table] = await orchestrator.remote.countRows(table);
-    }
-    return SyncPreview(counts: counts);
+    final values = await Future.wait([
+      for (final table in previewTables) orchestrator.remote.countRows(table),
+    ]);
+    return SyncPreview(
+      counts: {
+        for (var i = 0; i < previewTables.length; i++)
+          previewTables[i]: values[i],
+      },
+    );
   }
 
   /// Whether the local database holds anything beyond the seed.

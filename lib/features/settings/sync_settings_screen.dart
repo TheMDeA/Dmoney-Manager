@@ -141,10 +141,15 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
     final l10n = AppLocalizations.of(context)!;
     try {
       await SupabaseAuthService.signInWithGoogle();
-    } catch (_) {
+    } catch (e) {
+      debugPrint('Supabase sign-in failed: $e');
       if (!mounted) return;
+      final detail = '$e';
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.syncSettingsSignInFailed)),
+        SnackBar(
+          content: Text('${l10n.syncSettingsSignInFailed}: $detail'),
+          duration: const Duration(seconds: 6),
+        ),
       );
       return;
     }
@@ -649,6 +654,18 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
                 child: CircularProgressIndicator(),
               ),
               error: (_, _) => const SizedBox.shrink(),
+            ),
+            SwitchListTile(
+              title: Text(l10n.syncSettingsPhotosMobileTitle),
+              subtitle: Text(
+                l10n.syncSettingsPhotosMobileSubtitle,
+                style: TextStyle(color: context.textMuted, fontSize: 12),
+              ),
+              value: AppPrefs.syncPhotosOnMobileData,
+              onChanged: (v) async {
+                await AppPrefs.setSyncPhotosOnMobileData(v);
+                if (mounted) setState(() {});
+              },
             ),
             _sectionHeader(l10n.syncSettingsDevicesTitle),
             Text(

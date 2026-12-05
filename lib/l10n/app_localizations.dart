@@ -5730,6 +5730,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Wallet'**
   String get recurringWalletLabel;
+
+  /// No description provided for @syncSettingsPhotosMobileSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Off: upload receipt photos on Wi-Fi only'**
+  String get syncSettingsPhotosMobileSubtitle;
+
+  /// No description provided for @syncSettingsPhotosMobileTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload receipt photos on mobile data'**
+  String get syncSettingsPhotosMobileTitle;
 }
 
 class _AppLocalizationsDelegate
