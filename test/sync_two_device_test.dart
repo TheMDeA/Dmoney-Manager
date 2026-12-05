@@ -245,6 +245,34 @@ void main() {
     expect((await deviceA.db.getWalletById(walletA))!.balance, 0);
   });
 
+  test('delete on B of transaction created on A tombstones on A', () async {
+    final walletA = await seedBoth(expenseCount: 2);
+    // Device B pulled A's transactions — they are NOT in Device B's
+    // sync_pushed table. Deleting them on B must still tombstone on
+    // the server and delete them on Device A.
+    final txsB = await deviceB.db.select(deviceB.db.transactions).get();
+    expect(txsB, hasLength(2));
+    expect(await deviceB.db.select(deviceB.db.syncPushed).get(), isEmpty);
+
+    await deviceB.db.deleteTransaction(txsB.first.id);
+    final syncB = await deviceB.orchestrator.syncNow();
+    expect(syncB.error, isNull);
+    expect(syncB.pushed, 1);
+    expect(syncB.push.droppedNeverPushed, 0);
+    expect(await deviceB.db.outboxCount(), 0);
+
+    final syncA = await deviceA.orchestrator.syncNow();
+    expect(syncA.error, isNull);
+    expect(syncA.pull.tombstoned, 1);
+    final remainingA = await deviceA.db.select(deviceA.db.transactions).get();
+    expect(remainingA, hasLength(1));
+    expect(remainingA.single.syncId, txsB.last.syncId);
+    expect(
+      (await deviceA.db.getWalletById(walletA))!.balance,
+      (await deviceB.db.select(deviceB.db.wallets).get()).single.balance,
+    );
+  });
+
   test('photo uploaded by A on Wi-Fi downloads lazily on B', () async {
     await seedBoth(expenseCount: 1);
     final txA =

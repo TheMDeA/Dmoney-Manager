@@ -264,50 +264,38 @@ class SyncPushService {
           // Falls through to the generic serialise path below.
         }
         if (entry.op == 'delete') {
-          final pushedHash = chunkHashes[entry.syncId];
-          if (pushedHash == null) {
-            // Created and deleted before its first push: the server
-            // never saw the row, so there is nothing to tombstone.
+          // Always check whether the server actually holds this row,
+          // even when `sync_pushed` has no hash for it: a row created
+          // on Device A and pulled onto Device B is never in Device B's
+          // `sync_pushed`, so treating `pushedHash == null` as
+          // "never pushed" silently dropped cross-device deletes.
+          //
+          // If the server has no row (either created and deleted
+          // locally before its first push, or wiped on the server),
+          // drop the delete entry without sending a tombstone.
+          bool serverMissing;
+          try {
+            serverMissing =
+                await remote.fetchRow(entry.targetTable, entry.syncId) == null;
+          } on SyncFatalException catch (e) {
+            // Auth/transport failure during the check: abort the
+            // run (the group pushes below are skipped too) — the
+            // entry stays queued, never dropped on an uncertain
+            // read.
+            fatalError = e;
+            break;
+          } catch (_) {
+            // The check itself failed: fall through to the
+            // normal tombstone path, which records the failure
+            // per row.
+            serverMissing = false;
+          }
+          if (serverMissing) {
             await _ack([entry.id]);
             c.droppedNeverPushed++;
             c.settled++;
           } else {
-            // The row was pushed once, but the server may no longer
-            // have it (dashboard TRUNCATE, Reset sync data). A
-            // tombstone upsert carries only sync_id/deleted_at/
-            // owner_id; for a server-missing row Postgres INSERTs
-            // and fails on every other NOT NULL column
-            // (wallet_id, ...) — 23502, retried forever. If the
-            // server has no row there is nothing to mark deleted,
-            // so the entry is dropped like a never-pushed row. The
-            // other device cannot hold a copy either: it could
-            // only have gotten the row from the server. (3.0.2
-            // fixed only the owner_id half of this.)
-            bool serverMissing;
-            try {
-              serverMissing =
-                  await remote.fetchRow(entry.targetTable, entry.syncId) ==
-                      null;
-            } on SyncFatalException catch (e) {
-              // Auth/transport failure during the check: abort the
-              // run (the group pushes below are skipped too) — the
-              // entry stays queued, never dropped on an uncertain
-              // read.
-              fatalError = e;
-              break;
-            } catch (_) {
-              // The check itself failed: fall through to the
-              // normal tombstone path, which records the failure
-              // per row.
-              serverMissing = false;
-            }
-            if (serverMissing) {
-              await _ack([entry.id]);
-              c.droppedNeverPushed++;
-              c.settled++;
-            } else {
-              tombstones.add(entry);
-            }
+            tombstones.add(entry);
           }
           continue;
         }

@@ -394,6 +394,29 @@ void main() {
       expect(result.firstFailure, isNull);
       expect(await outboxCount(), 0);
     });
+
+    test('pulled row (absent from sync_pushed) deleted locally still tombstones '
+        'when present on server', () async {
+      final remote = FakeSyncRemote();
+      final wallet = await makeWallet('Cash', 'cash');
+      final syncId = await walletSyncId(wallet);
+      await pusher(remote).pushNow();
+      // Simulate a row that arrived via pull: present on the server,
+      // but never recorded in this device's sync_pushed table.
+      await db.clearPushedHash(syncId);
+      expect(await pushedHashes(), isEmpty);
+
+      expect(await db.deleteWallet(wallet), isTrue);
+      final result = await pusher(remote).pushNow();
+
+      expect(result.pushed, 1);
+      expect(result.droppedNeverPushed, 0);
+      expect(result.failed, 0);
+      expect(remote.tombstones, hasLength(1));
+      expect(remote.tombstones.single.table, 'wallets');
+      expect(remote.tombstones.single.syncIds, [syncId]);
+      expect(await outboxCount(), 0);
+    });
   });
 
   group('per-account toggle (idea #3)', () {
