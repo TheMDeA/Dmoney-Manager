@@ -598,6 +598,82 @@ void main() {
     });
   });
 
+  group('audit P0/P1 regressions', () {
+    test('delete followed by undo collapses the stale tombstone and upserts',
+        () async {
+      final remote = FakeSyncRemote();
+      final wallet = await makeWallet('Cash', 'cash');
+      final cat = await foodId();
+      final txId = await addExpense(wallet, cat, 15000);
+      final tx = await (db.select(
+        db.transactions,
+      )..where((t) => t.id.equals(txId))).getSingle();
+
+      // First push lands the transaction on the server.
+      await pusher(remote).pushNow();
+      remote.upserts.clear();
+      remote.tombstones.clear();
+
+      // Delete then immediately undo (restore) before the next push.
+      await db.deleteTransaction(txId);
+      await db.restoreTransaction(tx, const []);
+
+      final result = await pusher(remote).pushNow();
+
+      expect(result.error, isNull);
+      expect(remote.tombstones, isEmpty);
+      expect(
+        remote.upserts.any(
+          (u) =>
+              u.table == 'transactions' &&
+              u.rows.any((r) => r['sync_id'] == tx.syncId),
+        ),
+        isTrue,
+      );
+      expect(await outboxCount(), 0);
+    });
+
+    test('skipped unsynced-account entries do not starve synced entries behind maxEntries',
+        () async {
+      final remote = FakeSyncRemote();
+      final syncedWallet = await makeWallet('Synced Cash', 'cash');
+      final cat = await foodId();
+      await pusher(remote).pushNow();
+      remote.upserts.clear();
+
+      // Create an unsynced account with more entries than maxEntries.
+      final unsyncedAccId = await makeAccount('Private');
+      await AppPrefs.setSyncAccountIds([1]);
+      addTearDown(() => AppPrefs.setSyncAccountIds(null));
+      final unsyncedWallet = await makeWallet(
+        'Private Cash',
+        'cash',
+        accountId: unsyncedAccId,
+      );
+      for (var i = 0; i < 5; i++) {
+        await addExpense(unsyncedWallet, cat, 1000 + i);
+      }
+
+      // Now add a transaction in the synced account (queued AFTER the 5 skipped rows).
+      final syncedTxId = await addExpense(syncedWallet, cat, 9999);
+      final syncedTx = await (db.select(
+        db.transactions,
+      )..where((t) => t.id.equals(syncedTxId))).getSingle();
+
+      final result = await pusher(remote).pushNow(maxEntries: 2);
+
+      expect(result.error, isNull);
+      expect(
+        remote.upserts.any(
+          (u) =>
+              u.table == 'transactions' &&
+              u.rows.any((r) => r['sync_id'] == syncedTx.syncId),
+        ),
+        isTrue,
+      );
+    });
+  });
+
   group('serialiser', () {
     test('wallet payload uses server snake_case and sync ids', () async {
       final accountId = 1;

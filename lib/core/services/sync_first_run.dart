@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:dmoney_manager/core/services/app_prefs.dart';
 import 'package:dmoney_manager/core/services/backup_service.dart';
 import 'package:dmoney_manager/core/services/sync_failure_mode.dart';
@@ -153,99 +155,115 @@ class SyncFirstRunService {
   }) async {
     final ownerId = orchestrator.currentUserId;
     if (ownerId == null) throw StateError('not signed in');
-    try {
-      onStep?.call('backup');
-      final backup = await BackupService.createBackup(db);
-      onStep?.call('wipe');
-      await db.wipeLocalDataForSync();
-      onStep?.call('pull');
-      final pullService = SyncPullService(
-        db: db,
-        remote: orchestrator.remote,
-        ownerId: ownerId,
-      );
-      var totalPulled = 0;
-      var totalConflicts = 0;
-      var totalFailed = 0;
-      var retries = 0;
-      var passes = 0;
-      while (true) {
-        final basePulled = totalPulled;
-        final pull = await pullService.pullNow(
-          onProgress: onProgress == null
-              ? null
-              : (n) => onProgress(basePulled + n),
+    return orchestrator.runExclusive(() async {
+      File? backup;
+      var wiped = false;
+      try {
+        onStep?.call('backup');
+        backup = await BackupService.createBackup(db);
+        onStep?.call('wipe');
+        await db.wipeLocalDataForSync();
+        wiped = true;
+        await AppPrefs.setSyncInitialPushTotal(null);
+        await AppPrefs.setSyncPrefsUpdatedAt(null);
+        await AppPrefs.setSyncLastOwnerId(ownerId);
+        onStep?.call('pull');
+        final pullService = SyncPullService(
+          db: db,
+          remote: orchestrator.remote,
+          ownerId: ownerId,
         );
-        final passPulled = pull.applied + pull.tombstoned;
-        totalPulled += passPulled;
-        totalConflicts += pull.conflicts;
-        totalFailed += pull.failed;
-        if (pull.error != null) {
-          final mode = classifySyncError(pull.error);
-          final retryable =
-              mode == SyncFailureMode.offline ||
-              mode == SyncFailureMode.serverPaused;
-          if (retryable && retries < 3) {
-            retries++;
-            await Future.delayed(Duration(seconds: retries * 2));
+        var totalPulled = 0;
+        var totalConflicts = 0;
+        var totalFailed = 0;
+        var retries = 0;
+        var passes = 0;
+        while (true) {
+          final basePulled = totalPulled;
+          final pull = await pullService.pullNow(
+            onProgress: onProgress == null
+                ? null
+                : (n) => onProgress(basePulled + n),
+          );
+          final passPulled = pull.applied + pull.tombstoned;
+          totalPulled += passPulled;
+          totalConflicts += pull.conflicts;
+          totalFailed += pull.failed;
+          if (pull.error != null) {
+            final mode = classifySyncError(pull.error);
+            final retryable =
+                mode == SyncFailureMode.offline ||
+                mode == SyncFailureMode.serverPaused;
+            if (retryable && retries < 3) {
+              retries++;
+              await Future.delayed(Duration(seconds: retries * 2));
+              continue;
+            }
+            throw pull.error!;
+          }
+          // Cross-page self-references (e.g. transfer-fee rows or
+          // sub-categories whose parent landed on a later page) are
+          // skipped on pass 1 and hold the table's cursor back — run
+          // follow-up passes until they resolve.
+          if (pull.skippedUnresolved > 0 && passPulled > 0 && passes < 3) {
+            passes++;
             continue;
           }
-          throw pull.error!;
+          break;
         }
-        // Cross-page self-references (e.g. transfer-fee rows or
-        // sub-categories whose parent landed on a later page) are
-        // skipped on pass 1 and hold the table's cursor back — run
-        // follow-up passes until they resolve.
-        if (pull.skippedUnresolved > 0 && passPulled > 0 && passes < 3) {
-          passes++;
-          continue;
+        // The local book now mirrors the server; mark the initial push
+        // as already seeded so the next sync cycle does not re-enqueue
+        // and re-upload every pulled row.
+        await AppPrefs.setSyncInitialPushSeeded(true);
+        onStep?.call('prefs');
+        final prefs = await orchestrator.prefsService.syncPrefs(ownerId);
+        // The heartbeat marks this device as seen with its new data.
+        await orchestrator.deviceService.heartbeat(ownerId);
+        final result = SyncMigrationResult(
+          backupPath: backup.path,
+          pulled: totalPulled,
+          prefs: prefs,
+        );
+        // The migration is a sync run — it belongs in the log.
+        try {
+          await db.recordSyncLog(
+            pushed: 0,
+            pulled: result.pulled,
+            conflicts: totalConflicts,
+            failed: totalFailed,
+            phase: 'pull',
+          );
+        } catch (_) {
+          // Best-effort: see above.
         }
-        break;
+        return result;
+      } catch (e) {
+        // If we already wiped the local DB and the pull failed, restore
+        // the pre-wipe backup (best-effort) so the device is never left
+        // half-restored or with 0 seed categories.
+        if (wiped && backup != null) {
+          try {
+            await BackupService.restoreBackup(db, backup);
+          } catch (_) {}
+        }
+        // Log the failed migration, then rethrow — the caller
+        // shows the error and the local backup is the way back.
+        try {
+          final mode = classifySyncError(e);
+          await db.recordSyncLog(
+            pushed: 0,
+            pulled: 0,
+            conflicts: 0,
+            failed: 1,
+            failureMode: syncFailureModeKey(mode),
+            error: e.toString(),
+            phase: 'pull',
+          );
+        } catch (_) {
+          // Best-effort: see above.
+        }
+        rethrow;
       }
-      // The local book now mirrors the server; mark the initial push
-      // as already seeded so the next sync cycle does not re-enqueue
-      // and re-upload every pulled row.
-      await AppPrefs.setSyncInitialPushSeeded(true);
-      onStep?.call('prefs');
-      final prefs = await orchestrator.prefsService.syncPrefs(ownerId);
-      // The heartbeat marks this device as seen with its new data.
-      await orchestrator.deviceService.heartbeat(ownerId);
-      final result = SyncMigrationResult(
-        backupPath: backup.path,
-        pulled: totalPulled,
-        prefs: prefs,
-      );
-      // The migration is a sync run — it belongs in the log.
-      try {
-        await db.recordSyncLog(
-          pushed: 0,
-          pulled: result.pulled,
-          conflicts: totalConflicts,
-          failed: totalFailed,
-          phase: 'pull',
-        );
-      } catch (_) {
-        // Best-effort: see above.
-      }
-      return result;
-    } catch (e) {
-      // Log the failed migration, then rethrow — the caller
-      // shows the error and the local backup is the way back.
-      try {
-        final mode = classifySyncError(e);
-        await db.recordSyncLog(
-          pushed: 0,
-          pulled: 0,
-          conflicts: 0,
-          failed: 1,
-          failureMode: syncFailureModeKey(mode),
-          error: e.toString(),
-          phase: 'pull',
-        );
-      } catch (_) {
-        // Best-effort: see above.
-      }
-      rethrow;
-    }
+    });
   }
 }

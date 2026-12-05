@@ -188,6 +188,13 @@ class AppPrefs {
   static Future<void> setSyncPhotosOnMobileData(bool v) =>
       _p.setBool('syncPhotosOnMobileData', v);
 
+  /// The Supabase Auth user id that last synced on this device, so
+  /// signing into a different account resets local sync bookkeeping.
+  static String? get syncLastOwnerId => _p.getString('syncLastOwnerId');
+  static Future<void> setSyncLastOwnerId(String? id) => id == null
+      ? _p.remove('syncLastOwnerId')
+      : _p.setString('syncLastOwnerId', id);
+
   // ----------------------------- notifications ----------------------------
   static bool get budgetAlerts => _p.getBool('notifBudgetAlerts') ?? true;
   static Future<void> setBudgetAlerts(bool v) =>

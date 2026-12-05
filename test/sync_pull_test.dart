@@ -1158,6 +1158,16 @@ void main() {
       expect((await db.getDebtById(ids.debtB))!.isPaid, isFalse);
       expect((await db.getDebtById(ids.debtC))!.isPaid, isFalse);
 
+      // Pay off debtC completely (without touching a wallet) so we can
+      // verify reconcile promotes a stale isPaid=false back to true,
+      // while preserving a manual isPaid=true override on debtA.
+      await db.recordDebtPayment(
+        debt: (await db.getDebtById(ids.debtC))!,
+        amount: 50000,
+        date: DateTime(2026, 11, 8),
+      );
+      expect((await db.getDebtById(ids.debtC))!.isPaid, isTrue);
+
       // Corrupt every derived value, then reconcile.
       for (final id in [ids.cash, ids.bank, ids.paylater]) {
         await (db.update(
@@ -1178,9 +1188,10 @@ void main() {
       );
       await (db.update(
         db.debts,
-      )..where((d) => d.id.equals(ids.debtA))).write(
-        const DebtsCompanion(isPaid: Value(true)),
+      )..where((d) => d.id.equals(ids.debtC))).write(
+        const DebtsCompanion(isPaid: Value(false)),
       );
+      await db.setDebtPaid(ids.debtA, true);
 
       final result = await db.reconcileDerivedState();
 
@@ -1193,7 +1204,8 @@ void main() {
       expect(await walletBalance(ids.paylater), -1000000);
       expect((await db.getInstallmentPlan(ids.plan))!.paidCount, 2);
       expect((await db.getGoalById(ids.goal))!.saved, 40000);
-      expect((await db.getDebtById(ids.debtA))!.isPaid, isFalse);
+      expect((await db.getDebtById(ids.debtC))!.isPaid, isTrue);
+      expect((await db.getDebtById(ids.debtA))!.isPaid, isTrue);
 
       // Idempotent: a second run changes nothing.
       final again = await db.reconcileDerivedState();

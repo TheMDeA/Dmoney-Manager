@@ -1304,6 +1304,7 @@ class AppDatabase extends _$AppDatabase {
       await customStatement('DELETE FROM sync_outbox');
       await customStatement('DELETE FROM sync_pushed');
       await customStatement('DELETE FROM sync_conflicts');
+      await customStatement('DELETE FROM sync_dead_letters');
       // The per-table pull cursors (v20) go too — the migration
       // pulls from the beginning, and a stale per-table cursor
       // would skip server rows the wipe just made "new" again.
@@ -2589,6 +2590,7 @@ class AppDatabase extends _$AppDatabase {
       await into(installmentPlans).insert(
         plan.toCompanion(false).copyWith(updatedAt: Value(DateTime.now())),
       );
+      await clearPushedHash(plan.syncId);
       await _enqueueOutbox('installment_plans', plan.syncId, 'insert');
     });
   }
@@ -2607,6 +2609,7 @@ class AppDatabase extends _$AppDatabase {
       await into(
         transactions,
       ).insert(t.toCompanion(false).copyWith(updatedAt: Value(now)));
+      await clearPushedHash(t.syncId);
       await _enqueueOutbox('transactions', t.syncId, 'insert');
       switch (t.kind) {
         case 'income':
@@ -3101,10 +3104,10 @@ Future<DerivedReconcileResult> reconcileDerivedState() {
     }
     var debtsChanged = 0;
     for (final d in allDebts) {
-      final computed = (paidByDebt[d.id] ?? 0) >= d.amount;
-      if (computed != d.isPaid) {
+      final paidInFull = (paidByDebt[d.id] ?? 0) >= d.amount;
+      if (paidInFull && !d.isPaid) {
         await (update(debts)..where((x) => x.id.equals(d.id))).write(
-          DebtsCompanion(isPaid: Value(computed)),
+          const DebtsCompanion(isPaid: Value(true)),
         );
         debtsChanged++;
       }
@@ -3417,6 +3420,10 @@ Future<DerivedReconcileResult> reconcileDerivedState() {
       debts,
     )..where((d) => d.walletId.equals(id))).get();
     if (linkedDebts.isNotEmpty) return false;
+    final linkedDebtPayments = await (select(
+      debtPayments,
+    )..where((p) => p.walletId.equals(id))).get();
+    if (linkedDebtPayments.isNotEmpty) return false;
     await transaction(() async {
       await (delete(wallets)..where((w) => w.id.equals(id))).go();
       if (wallet != null) {
@@ -3919,7 +3926,9 @@ Future<DerivedReconcileResult> reconcileDerivedState() {
         );
       } else {
         if (linkedTx != null) {
-          // The entry is no longer wanted — drop the orphaned row.
+          // The entry is no longer wanted — drop any attached photos
+          // and the transaction row.
+          await _deletePhotosForTransaction(linkedTx.id);
           await (delete(
             transactions,
           )..where((t) => t.id.equals(linkedTx.id))).go();
@@ -3950,6 +3959,7 @@ Future<DerivedReconcileResult> reconcileDerivedState() {
       )..where((t) => t.debtId.equals(id))).get();
       for (final t in linked) {
         await _reverseBalanceEffect(t);
+        await _deletePhotosForTransaction(t.id);
       }
       if (linked.isNotEmpty) {
         await (delete(transactions)..where((t) => t.debtId.equals(id))).go();
@@ -3977,9 +3987,6 @@ Future<DerivedReconcileResult> reconcileDerivedState() {
           );
         }
       }
-      // Note: the linked transactions' photo rows are NOT deleted here
-      // (pre-existing behaviour — they stay orphaned in the table),
-      // so no photo outbox entries either; their rows still exist.
       await (delete(debtPayments)..where((p) => p.debtId.equals(id))).go();
       for (final p in payments) {
         await _enqueueOutbox('debt_payments', p.syncId, 'delete');
@@ -3987,6 +3994,20 @@ Future<DerivedReconcileResult> reconcileDerivedState() {
       await (delete(debts)..where((d) => d.id.equals(id))).go();
       await _enqueueOutbox('debts', debt.syncId, 'delete');
     });
+  }
+
+  Future<void> _deletePhotosForTransaction(int txId) async {
+    final attached = await (select(
+      transactionPhotos,
+    )..where((p) => p.transactionId.equals(txId))).get();
+    if (attached.isEmpty) return;
+    for (final photo in attached) {
+      await _enqueueOutbox('transaction_photos', photo.syncId, 'delete');
+      await deleteDeadLettersForSyncId(photo.syncId);
+    }
+    await (delete(
+      transactionPhotos,
+    )..where((p) => p.transactionId.equals(txId))).go();
   }
 
   Stream<List<DebtPayment>> watchDebtPayments(int debtId) =>
@@ -4069,6 +4090,7 @@ Future<DerivedReconcileResult> reconcileDerivedState() {
       )..where((t) => t.debtPaymentId.equals(payment.id))).getSingleOrNull();
       if (linkedTx != null) {
         await _reverseBalanceEffect(linkedTx);
+        await _deletePhotosForTransaction(linkedTx.id);
         await (delete(
           transactions,
         )..where((t) => t.id.equals(linkedTx.id))).go();
@@ -4088,11 +4110,21 @@ Future<DerivedReconcileResult> reconcileDerivedState() {
     });
   }
 
-  /// No outbox entry: `isPaid` is derived from the debt_payments
-  /// rows (paid total >= amount). The payment rows carry the change.
-  Future<void> setDebtPaid(int id, bool paid) => (update(
-    debts,
-  )..where((d) => d.id.equals(id))).write(DebtsCompanion(isPaid: Value(paid)));
+  /// Marks a debt paid or unpaid and enqueues an outbox update so manual
+  /// paid/unpaid swipes sync across devices.
+  Future<void> setDebtPaid(int id, bool paid) {
+    return transaction(() async {
+      final row = await getDebtById(id);
+      if (row == null || row.isPaid == paid) return;
+      await (update(debts)..where((d) => d.id.equals(id))).write(
+        DebtsCompanion(
+          isPaid: Value(paid),
+          updatedAt: Value(DateTime.now()),
+        ),
+      );
+      await _enqueueOutbox('debts', row.syncId, 'update');
+    });
+  }
 
   Future<List<TransactionWithDetails>> getTransactionsInRange(
     DateTime from,

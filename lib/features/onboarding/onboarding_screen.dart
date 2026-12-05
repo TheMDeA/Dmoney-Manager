@@ -745,44 +745,54 @@ class _RestoreSheetState extends ConsumerState<_RestoreSheet> {
       _error = null;
       _status = l10n.onboardRestoreOnlineSyncSigningIn;
     });
+    final orchestrator = ref.read(syncOrchestratorProvider);
+    var signedInOk = false;
     try {
-      await SupabaseAuthService.signInWithGoogle();
-      if (!mounted) return;
-      setState(() => _status = l10n.onboardRestoreOnlineSyncChecking);
-      final db = ref.read(databaseProvider);
-      final orchestrator = ref.read(syncOrchestratorProvider);
-      final firstRun = SyncFirstRunService(db: db, orchestrator: orchestrator);
-      final preview = await firstRun.fetchPreview();
-      if (!mounted) return;
-      if (preview.total == 0) {
-        setState(() => _error = l10n.onboardRestoreOnlineSyncEmpty);
-        return;
-      }
-      setState(
-        () => _status =
-            '${l10n.onboardRestoreOnlineSyncDownloading} (0 / ${preview.total})',
-      );
-      final result = await firstRun.runMigration(
-        onProgress: (pulled) {
-          if (!mounted) return;
-          final clamped = pulled > preview.total ? preview.total : pulled;
-          setState(
-            () => _status =
-                '${l10n.onboardRestoreOnlineSyncDownloading} ($clamped / ${preview.total})',
-          );
-        },
-      );
-      if (result.prefs.languageChanged) {
-        await ref
-            .read(appLocaleProvider.notifier)
-            .setLanguage(AppPrefs.languageCode);
-      }
-      if (!mounted) return;
-      widget.onRestored();
+      await orchestrator.runExclusive(() async {
+        await SupabaseAuthService.signInWithGoogle();
+        signedInOk = true;
+        if (!mounted) return;
+        setState(() => _status = l10n.onboardRestoreOnlineSyncChecking);
+        final db = ref.read(databaseProvider);
+        final firstRun = SyncFirstRunService(
+          db: db,
+          orchestrator: orchestrator,
+        );
+        final preview = await firstRun.fetchPreview();
+        if (!mounted) return;
+        if (preview.total == 0) {
+          setState(() => _error = l10n.onboardRestoreOnlineSyncEmpty);
+          return;
+        }
+        setState(
+          () => _status =
+              '${l10n.onboardRestoreOnlineSyncDownloading} (0 / ${preview.total})',
+        );
+        final result = await firstRun.runMigration(
+          onProgress: (pulled) {
+            if (!mounted) return;
+            final clamped = pulled > preview.total ? preview.total : pulled;
+            setState(
+              () => _status =
+                  '${l10n.onboardRestoreOnlineSyncDownloading} ($clamped / ${preview.total})',
+            );
+          },
+        );
+        if (result.prefs.languageChanged) {
+          await ref
+              .read(appLocaleProvider.notifier)
+              .setLanguage(AppPrefs.languageCode);
+        }
+        if (!mounted) return;
+        widget.onRestored();
+      });
     } catch (e) {
       debugPrint('Onboarding online sync restore failed: $e');
       if (mounted) {
-        setState(() => _error = '${l10n.syncSettingsSignInFailed}: $e');
+        final prefix = signedInOk
+            ? l10n.onboardRestoreFailed
+            : l10n.syncSettingsSignInFailed;
+        setState(() => _error = '$prefix: $e');
       }
     } finally {
       if (mounted) {

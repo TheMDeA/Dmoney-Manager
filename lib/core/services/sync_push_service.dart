@@ -202,19 +202,43 @@ class SyncPushService {
           ..orderBy([(o) => OrderingTerm.asc(o.id)]))
         .get();
     if (allEntries.isEmpty) return const SyncPushResult();
+
+    final c = _Counters();
+    // Collapse Delete + Undo pairs: if a row was deleted and then
+    // restored (re-inserted/updated) before pushing, the later
+    // upsert supersedes the earlier delete. Without this, pushing
+    // upserts before tombstones would immediately re-delete the
+    // restored row on the server.
+    final latestOpByKey = <(String, String), String>{};
+    for (final e in allEntries) {
+      latestOpByKey[(e.targetTable, e.syncId)] = e.op;
+    }
+    final supersededDeleteIds = <int>[];
+    final activeEntries = <SyncOutboxData>[];
+    for (final e in allEntries) {
+      if (e.op == 'delete' &&
+          latestOpByKey[(e.targetTable, e.syncId)] != 'delete') {
+        supersededDeleteIds.add(e.id);
+      } else {
+        activeEntries.add(e);
+      }
+    }
+    if (supersededDeleteIds.isNotEmpty) {
+      await _ack(supersededDeleteIds);
+      c.skippedStale += supersededDeleteIds.length;
+      c.settled += supersededDeleteIds.length;
+    }
+
     // Parents before children across the entire outbox (not just
     // inside each 100-row batch), so a chunked initial push or
     // restore never sends transactions before their wallets,
     // categories, debts, or installment plans.
-    allEntries.sort((a, b) {
+    activeEntries.sort((a, b) {
       final byTable =
           (_tablePriority[a.targetTable] ?? 99) -
           (_tablePriority[b.targetTable] ?? 99);
       return byTable != 0 ? byTable : a.id.compareTo(b.id);
     });
-    final entries = maxEntries == null
-        ? allEntries
-        : allEntries.take(maxEntries).toList();
 
     final maps = await SyncReferenceMaps.load(db);
     final serialiser = SyncSerialiser(
@@ -222,16 +246,26 @@ class SyncPushService {
       maps: maps,
       ownerId: ownerId!,
     );
-    final c = _Counters();
     Object? fatalError;
+    var processedEntries = supersededDeleteIds.length;
 
     for (var start = 0;
-        start < entries.length && fatalError == null;
+        start < activeEntries.length && fatalError == null;
         start += batchSize) {
-      final chunk = entries.sublist(
+      // Apply maxEntries to actionable (non-deferred) work so >= 200
+      // skipped rows (toggled-off accounts, Wi-Fi-waiting photos,
+      // unresolved FKs) can never starve syncable rows behind them.
+      if (maxEntries != null) {
+        final actionableSoFar =
+            (processedEntries - supersededDeleteIds.length) -
+            (c.skippedAccountOff + c.skippedPhotos + c.skippedUnresolved);
+        if (actionableSoFar >= maxEntries) break;
+      }
+      final chunk = activeEntries.sublist(
         start,
-        min(start + batchSize, entries.length),
+        min(start + batchSize, activeEntries.length),
       );
+      processedEntries += chunk.length;
       final chunkHashes = await _pushedHashesFor([
         for (final e in chunk) e.syncId,
       ]);
@@ -428,7 +462,7 @@ class SyncPushService {
       skippedStale: c.skippedStale,
       droppedNeverPushed: c.droppedNeverPushed,
       skippedMissingFiles: c.skippedMissingFiles,
-      failed: entries.length - c.settled,
+      failed: processedEntries - c.settled,
       remaining: await db.outboxCount(),
       error: fatalError,
       firstFailure: c.firstFailure,

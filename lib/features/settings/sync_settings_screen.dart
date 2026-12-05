@@ -139,34 +139,44 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
 
   Future<void> _signIn() async {
     final l10n = AppLocalizations.of(context)!;
-    try {
-      await SupabaseAuthService.signInWithGoogle();
-    } catch (e) {
-      debugPrint('Supabase sign-in failed: $e');
-      if (!mounted) return;
-      final detail = '$e';
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('${l10n.syncSettingsSignInFailed}: $detail'),
-          duration: const Duration(seconds: 6),
-        ),
-      );
-      return;
-    }
-    if (!mounted) return;
-    setState(() {});
-    _loadDevices();
-    // First-run offer when it applies; otherwise a plain sync
-    // (initial push on a fresh device, merge on an existing one).
-    try {
-      final check = await _firstRun.checkFirstRun();
-      if (!mounted) return;
-      if (check.eligible && check.preview != null) {
-        _showMigrationDialog(check.preview!, firstRun: true);
+    final orchestrator = ref.read(syncOrchestratorProvider);
+    SyncPreview? firstRunPreview;
+    var signedInOk = false;
+    await orchestrator.runExclusive(() async {
+      try {
+        await SupabaseAuthService.signInWithGoogle();
+        signedInOk = true;
+      } catch (e) {
+        debugPrint('Supabase sign-in failed: $e');
+        if (!mounted) return;
+        final detail = '$e';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('${l10n.syncSettingsSignInFailed}: $detail'),
+            duration: const Duration(seconds: 6),
+          ),
+        );
         return;
       }
-    } catch (_) {
-      // Preview failed (offline?) — fall through to a plain sync.
+      if (!mounted) return;
+      setState(() {});
+      _loadDevices();
+      // First-run offer when it applies; checked inside runExclusive
+      // so background triggers resuming from Google Sign-In cannot
+      // push local seed categories before the user sees the dialog.
+      try {
+        final check = await _firstRun.checkFirstRun();
+        if (check.eligible && check.preview != null) {
+          firstRunPreview = check.preview;
+        }
+      } catch (_) {
+        // Preview failed (offline?) — fall through to a plain sync.
+      }
+    });
+    if (!signedInOk || !mounted) return;
+    if (firstRunPreview != null) {
+      _showMigrationDialog(firstRunPreview!, firstRun: true);
+      return;
     }
     _syncNow();
   }
@@ -192,11 +202,14 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
     );
     if (confirm != true || !mounted) return;
     await SupabaseAuthService.signOut();
+    await AppPrefs.setSyncLastError(null);
+    await AppPrefs.setSyncFailureMode(null);
     if (!mounted) return;
     setState(() {
       _devices = null;
       _devicesFailed = false;
-      _lastError = AppPrefs.syncLastError;
+      _lastError = null;
+      _lastFailureMode = null;
     });
   }
 
@@ -221,6 +234,9 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
       await AppPrefs.setSyncAccountIds(next);
     }
     if (mounted) setState(() {});
+    if (on && SupabaseAuthService.isSignedIn) {
+      ref.read(syncOrchestratorProvider).syncNow();
+    }
   }
 
   void _showMigrationDialog(SyncPreview preview, {required bool firstRun}) {
@@ -328,12 +344,7 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(
-          l10n.syncFirstRunDone(result.pulled) +
-              (result.prefs.languageChanged
-                  ? '\n${l10n.syncSettingsLanguageDeferred}'
-                  : ''),
-        ),
+        content: Text(l10n.syncFirstRunDone(result.pulled)),
       ),
     );
   }
@@ -494,11 +505,51 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
                     stream: db.watchSyncState(),
                     builder: (context, snapshot) {
                       final last = snapshot.data?.lastSyncAt;
-                      return Text(
-                        last == null
-                            ? l10n.syncSettingsNeverSynced
-                            : l10n.syncSettingsLastSync(formatDateTime(last)),
-                        style: TextStyle(color: context.textMuted),
+                      final liveMode =
+                          parseSyncFailureMode(AppPrefs.syncFailureMode) ??
+                          _lastFailureMode;
+                      final liveError = AppPrefs.syncLastError ?? _lastError;
+                      // Once a background cycle succeeds, AppPrefs clears
+                      // both syncFailureMode and syncLastError — reflect
+                      // that immediately without waiting for a manual tap.
+                      final effectiveMode = AppPrefs.syncFailureMode == null
+                          ? null
+                          : liveMode;
+                      final effectiveError = AppPrefs.syncLastError == null
+                          ? null
+                          : liveError;
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            last == null
+                                ? l10n.syncSettingsNeverSynced
+                                : l10n.syncSettingsLastSync(
+                                    formatDateTime(last),
+                                  ),
+                            style: TextStyle(color: context.textMuted),
+                          ),
+                          if (effectiveMode != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: Text(
+                                _failureModeText(l10n, effectiveMode),
+                                style: TextStyle(
+                                  color: Theme.of(context).colorScheme.error,
+                                ),
+                              ),
+                            )
+                          else if (effectiveError != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: Text(
+                                l10n.syncSettingsLastError(effectiveError),
+                                style: TextStyle(
+                                  color: Theme.of(context).colorScheme.error,
+                                ),
+                              ),
+                            ),
+                        ],
                       );
                     },
                   ),
@@ -534,26 +585,6 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
                       );
                     },
                   ),
-                  if (_lastFailureMode != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(
-                        _failureModeText(l10n, _lastFailureMode!),
-                        style: TextStyle(
-                          color: Theme.of(context).colorScheme.error,
-                        ),
-                      ),
-                    )
-                  else if (_lastError != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(
-                        l10n.syncSettingsLastError(_lastError!),
-                        style: TextStyle(
-                          color: Theme.of(context).colorScheme.error,
-                        ),
-                      ),
-                    ),
                   const SizedBox(height: 12),
                   FilledButton.icon(
                     onPressed: signedIn && !_syncing ? _syncNow : null,
@@ -665,6 +696,9 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
               onChanged: (v) async {
                 await AppPrefs.setSyncPhotosOnMobileData(v);
                 if (mounted) setState(() {});
+                if (v && SupabaseAuthService.isSignedIn) {
+                  ref.read(syncOrchestratorProvider).syncNow();
+                }
               },
             ),
             _sectionHeader(l10n.syncSettingsDevicesTitle),

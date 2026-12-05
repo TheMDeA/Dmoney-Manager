@@ -722,7 +722,7 @@ void main() {
       }
     });
 
-    test('setDebtPaid writes no outbox entry (derived isPaid)', () async {
+    test('setDebtPaid enqueues an update so manual swipes sync', () async {
       final walletId = await makeWallet('BCA', 'bank');
       final debtId = await db.createDebt(
         person: 'Bob',
@@ -731,9 +731,11 @@ void main() {
         direction: 'receivable',
         walletId: walletId,
       );
+      final debt = await db.getDebtById(debtId).then((d) => d!);
       final before = await outboxCount();
       await db.setDebtPaid(debtId, true);
-      expect(await outboxCount(), before);
+      expect(await outboxCount(), before + 1);
+      expect(await hasEntry('debts', debt.syncId, 'update'), isTrue);
     });
 
     test('addDebt enqueues an insert', () async {

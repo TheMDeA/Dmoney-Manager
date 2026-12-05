@@ -10,7 +10,7 @@ import 'core/services/notification_service.dart';
 import 'core/services/paylater_reminder_sync.dart';
 import 'core/services/supabase_auth_service.dart';
 import 'core/services/sync_orchestrator.dart';
-import 'core/services/sync_pull_service.dart';
+import 'core/services/sync_remote.dart';
 import 'core/services/sync_triggers.dart';
 import 'data/database/app_database.dart';
 import 'state/providers.dart';
@@ -81,12 +81,20 @@ Future<void> main() async {
     var launchPullStopped = false;
     if (!pullSettled) {
       try {
-        await SyncPullService(
-          db: db,
-          remote: syncOrchestrator.remote,
-          ownerId: SupabaseAuthService.currentUserId,
-        ).pullNow(shouldStop: () => launchPullStopped).timeout(const Duration(seconds: 30));
-        pullSettled = true;
+        final pullResult = await syncOrchestrator
+            .pullOnly(shouldStop: () => launchPullStopped)
+            .timeout(const Duration(seconds: 30));
+        final err = pullResult.error;
+        final isTimeout =
+            err is TimeoutException ||
+            (err is SyncFatalException && err.cause is TimeoutException);
+        if (isTimeout) {
+          debugPrint(
+            'Launch pull timed out internally — skipping recurring generation this launch',
+          );
+        } else {
+          pullSettled = true;
+        }
       } on TimeoutException {
         launchPullStopped = true;
         debugPrint('Launch pull timed out — skipping recurring generation this launch');

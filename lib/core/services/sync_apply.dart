@@ -134,8 +134,12 @@ class PullReferenceMaps {
     if (table == 'wallets' && accountId != null) {
       _walletAccounts[localId] = accountId;
     }
-    if (table == 'debts' && walletId != null) {
-      _debtWallets[localId] = walletId;
+    if (table == 'debts') {
+      if (walletId != null) {
+        _debtWallets[localId] = walletId;
+      } else {
+        _debtWallets.remove(localId);
+      }
     }
   }
 
@@ -626,8 +630,7 @@ class SyncRowApplier {
       note: Value(_s(row, 'note')),
       amount: Value(_i(row, 'amount')),
       direction: Value(_s(row, 'direction')),
-      // is_paid is derived from the debt_payments rows — never
-      // applied (see class doc); the reconcile recomputes it.
+      isPaid: Value(_b(row, 'is_paid')),
       dueDate: Value(_dtOrNull(row, 'due_date')),
       colorHex: Value(_s(row, 'color_hex')),
       walletId: Value(walletId),
@@ -966,26 +969,33 @@ class SyncRowApplier {
     if (categoryId == null) {
       throw SyncUnresolvedException('category_keywords', syncId, 'category');
     }
-    // No integer id: the existing row is found by sync id, and
-    // updated by its composite primary key (keyword, categoryId).
-    final existing =
+    final keyword = _s(row, 'keyword');
+    // No integer id: look up by sync_id first, then fall back to the
+    // composite primary key (keyword, categoryId) so a local row with
+    // a different sync_id never wedges pull with SQLite UNIQUE error.
+    var existing =
         await (db.select(
           db.categoryKeywords,
         )..where((k) => k.syncId.equals(syncId))).getSingleOrNull();
+    existing ??=
+        await (db.select(db.categoryKeywords)
+              ..where((k) => k.keyword.equals(keyword))
+              ..where((k) => k.categoryId.equals(categoryId)))
+            .getSingleOrNull();
     final companion = CategoryKeywordsCompanion(
-      keyword: Value(_s(row, 'keyword')),
+      keyword: Value(keyword),
       categoryId: Value(categoryId),
       hits: Value(_i(row, 'hits')),
+      syncId: Value(syncId),
     );
     if (existing == null) {
-      await db.into(db.categoryKeywords).insert(
-        companion.copyWith(syncId: Value(syncId)),
-      );
+      await db.into(db.categoryKeywords).insert(companion);
       return true;
     }
+    final target = existing;
     await (db.update(db.categoryKeywords)
-          ..where((k) => k.keyword.equals(existing.keyword))
-          ..where((k) => k.categoryId.equals(existing.categoryId)))
+          ..where((k) => k.keyword.equals(target.keyword))
+          ..where((k) => k.categoryId.equals(target.categoryId)))
         .write(companion);
     return false;
   }

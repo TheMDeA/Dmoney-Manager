@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dmoney_manager/core/services/app_prefs.dart';
 import 'package:dmoney_manager/core/services/supabase_auth_service.dart';
 import 'package:dmoney_manager/core/services/sync_devices.dart';
@@ -134,10 +136,73 @@ class SyncOrchestrator {
   String? get currentUserId => _getCurrentUserId();
 
   Future<SyncCycleResult>? _running;
+  Future<void>? _exclusive;
+
+  /// True while an exclusive operation (onboarding restore, first-run
+  /// preview/migration, sync reset, or launch pull) holds the sync
+  /// lock. Background triggers and manual `syncNow()` calls become
+  /// no-ops while this is true instead of racing and duplicating rows.
+  bool get isExclusiveActive => _exclusive != null;
+
+  static final _exclusiveZoneKey = Object();
+
+  /// Runs [action] exclusively with respect to [syncNow]: waits for
+  /// any in-flight cycle to finish, prevents new cycles from starting
+  /// until [action] completes, and rethrows any error from [action].
+  /// Re-entrant within the same async call chain.
+  Future<T> runExclusive<T>(Future<T> Function() action) async {
+    if (Zone.current[_exclusiveZoneKey] == true) {
+      return action();
+    }
+    while (_exclusive != null) {
+      await _exclusive;
+    }
+    final running = _running;
+    if (running != null) {
+      try {
+        await running;
+      } catch (_) {}
+    }
+    final completer = Completer<void>();
+    _exclusive = completer.future;
+    try {
+      return await runZoned(action, zoneValues: {_exclusiveZoneKey: true});
+    } finally {
+      _exclusive = null;
+      if (!completer.isCompleted) completer.complete();
+    }
+  }
+
+  /// Launch-time pull-only helper coordinated through the same
+  /// exclusive lock so it never races background triggers or a
+  /// user-initiated sync/migration.
+  Future<SyncPullResult> pullOnly({bool Function()? shouldStop}) {
+    final ownerId = currentUserId;
+    if (ownerId == null) {
+      return Future.value(const SyncPullResult(notSignedIn: true));
+    }
+    return runExclusive(
+      () => SyncPullService(
+        db: db,
+        remote: remote,
+        ownerId: ownerId,
+      ).pullNow(shouldStop: shouldStop),
+    );
+  }
 
   /// Runs one cycle, or joins the running one when a cycle is
-  /// already in flight. Never throws for remote failures.
+  /// already in flight. Returns a no-op if an exclusive operation
+  /// (onboarding restore, migration, reset) is in progress. Never
+  /// throws for remote failures.
   Future<SyncCycleResult> syncNow() {
+    if (_exclusive != null) {
+      return Future.value(
+        const SyncCycleResult(
+          push: SyncPushResult(),
+          pull: SyncPullResult(),
+        ),
+      );
+    }
     final running = _running;
     if (running != null) return running;
     final future = _runCycle();
@@ -152,6 +217,21 @@ class SyncOrchestrator {
     final stopwatch = Stopwatch()..start();
     final ownerId = currentUserId;
     if (ownerId == null) return const SyncCycleResult.signedOut();
+    // Account switch guard: if a different Supabase user signed in on
+    // this device, drop the previous account's cursors/hashes/seed flag
+    // so the new account syncs cleanly from scratch.
+    final lastOwner = AppPrefs.syncLastOwnerId;
+    if (lastOwner != null && lastOwner != ownerId) {
+      await db.transaction(() async {
+        await db.resetSyncAfterRestore();
+      });
+      await AppPrefs.setSyncInitialPushSeeded(false);
+      await AppPrefs.setSyncInitialPushTotal(null);
+      await AppPrefs.setSyncPrefsUpdatedAt(null);
+    }
+    if (lastOwner != ownerId) {
+      await AppPrefs.setSyncLastOwnerId(ownerId);
+    }
     // Push first: the pull's conflict gate trusts that anything
     // still in the outbox has already left this device.
     //

@@ -77,29 +77,32 @@ class SyncResetService {
   }) async {
     final ownerId = orchestrator.currentUserId;
     if (ownerId == null) throw StateError('not signed in');
-    onStep?.call('backup');
-    final backup = await BackupService.createBackup(db);
-    final photoKeys = await _photoKeys();
-    ServerWipeResult wipe;
-    try {
-      onStep?.call('wipe');
-      wipe = await orchestrator.remote.wipeServerData(photoKeys);
-    } catch (e) {
-      // A wipe that fails halfway leaves a partial server: the
-      // rows it deleted must be re-enqueued before reporting, or
-      // they would never be pushed back (their outbox entries are
-      // gone and their pushed hashes say "already sent").
-      await _requeueAll();
-      rethrow;
-    }
-    onStep?.call('requeue');
-    final queued = await _requeueAll();
+    final prep = await orchestrator.runExclusive(() async {
+      onStep?.call('backup');
+      final backup = await BackupService.createBackup(db);
+      final photoKeys = await _photoKeys();
+      ServerWipeResult wipe;
+      try {
+        onStep?.call('wipe');
+        wipe = await orchestrator.remote.wipeServerData(photoKeys);
+      } catch (e) {
+        // A wipe that fails halfway leaves a partial server: the
+        // rows it deleted must be re-enqueued before reporting, or
+        // they would never be pushed back (their outbox entries are
+        // gone and their pushed hashes say "already sent").
+        await _requeueAll();
+        rethrow;
+      }
+      onStep?.call('requeue');
+      final queued = await _requeueAll();
+      return (backup: backup, wipe: wipe, queued: queued);
+    });
     onStep?.call('push');
     final cycle = await orchestrator.syncNow();
     return SyncResetResult(
-      backupPath: backup.path,
-      wipe: wipe,
-      queued: queued,
+      backupPath: prep.backup.path,
+      wipe: prep.wipe,
+      queued: prep.queued,
       pushed: cycle.pushed,
       pulled: cycle.pulled,
       cycleError: cycle.error,
