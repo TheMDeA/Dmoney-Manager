@@ -148,6 +148,22 @@ final accountsStreamProvider = StreamProvider<List<Account>>((ref) {
   return ref.watch(databaseProvider).watchAccounts();
 });
 
+/// True while the onboarding "Restore data" sheet is open/running.
+/// Keeps [MoneyManagerApp] on [OnboardingScreen] until the restore
+/// finishes completely — otherwise inserting the `accounts` table on
+/// page 1 flips [accountsStreamProvider] non-empty and unmounts
+/// onboarding mid-restore.
+class OnboardingRestoringNotifier extends Notifier<bool> {
+  @override
+  bool build() => false;
+  void set(bool v) => state = v;
+}
+
+final onboardingRestoringProvider =
+    NotifierProvider<OnboardingRestoringNotifier, bool>(
+      OnboardingRestoringNotifier.new,
+    );
+
 /// Whether balance and total figures are hidden app-wide (privacy
 /// mode). Seeded from prefs; the Home eye toggle flips it, and every
 /// balance/total display watches it so all menus hide together.

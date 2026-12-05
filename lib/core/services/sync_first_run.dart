@@ -149,6 +149,7 @@ class SyncFirstRunService {
   /// mid-session rule does not apply there.
   Future<SyncMigrationResult> runMigration({
     void Function(String step)? onStep,
+    void Function(int pulledSoFar)? onProgress,
   }) async {
     final ownerId = orchestrator.currentUserId;
     if (ownerId == null) throw StateError('not signed in');
@@ -158,12 +159,49 @@ class SyncFirstRunService {
       onStep?.call('wipe');
       await db.wipeLocalDataForSync();
       onStep?.call('pull');
-      final pull = await SyncPullService(
+      final pullService = SyncPullService(
         db: db,
         remote: orchestrator.remote,
         ownerId: ownerId,
-      ).pullNow();
-      if (pull.error != null) throw pull.error!;
+      );
+      var totalPulled = 0;
+      var totalConflicts = 0;
+      var totalFailed = 0;
+      var retries = 0;
+      var passes = 0;
+      while (true) {
+        final basePulled = totalPulled;
+        final pull = await pullService.pullNow(
+          onProgress: onProgress == null
+              ? null
+              : (n) => onProgress(basePulled + n),
+        );
+        final passPulled = pull.applied + pull.tombstoned;
+        totalPulled += passPulled;
+        totalConflicts += pull.conflicts;
+        totalFailed += pull.failed;
+        if (pull.error != null) {
+          final mode = classifySyncError(pull.error);
+          final retryable =
+              mode == SyncFailureMode.offline ||
+              mode == SyncFailureMode.serverPaused;
+          if (retryable && retries < 3) {
+            retries++;
+            await Future.delayed(Duration(seconds: retries * 2));
+            continue;
+          }
+          throw pull.error!;
+        }
+        // Cross-page self-references (e.g. transfer-fee rows or
+        // sub-categories whose parent landed on a later page) are
+        // skipped on pass 1 and hold the table's cursor back — run
+        // follow-up passes until they resolve.
+        if (pull.skippedUnresolved > 0 && passPulled > 0 && passes < 3) {
+          passes++;
+          continue;
+        }
+        break;
+      }
       // The local book now mirrors the server; mark the initial push
       // as already seeded so the next sync cycle does not re-enqueue
       // and re-upload every pulled row.
@@ -174,7 +212,7 @@ class SyncFirstRunService {
       await orchestrator.deviceService.heartbeat(ownerId);
       final result = SyncMigrationResult(
         backupPath: backup.path,
-        pulled: pull.applied + pull.tombstoned,
+        pulled: totalPulled,
         prefs: prefs,
       );
       // The migration is a sync run — it belongs in the log.
@@ -182,8 +220,8 @@ class SyncFirstRunService {
         await db.recordSyncLog(
           pushed: 0,
           pulled: result.pulled,
-          conflicts: pull.conflicts,
-          failed: pull.failed,
+          conflicts: totalConflicts,
+          failed: totalFailed,
           phase: 'pull',
         );
       } catch (_) {

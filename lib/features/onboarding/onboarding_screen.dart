@@ -169,6 +169,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   }
 
   void _showRestoreSheet() {
+    ref.read(onboardingRestoringProvider.notifier).set(true);
     showModalBottomSheet(
       context: context,
       backgroundColor: AppColors.bgSurface,
@@ -179,11 +180,14 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
         onRestored: () {
           // Returning user with their own data -> no tour needed.
           AppPrefs.setHasSeenTour(true);
-          // The accounts stream flips non-empty -> app.dart shows the shell.
+          // Close the sheet; whenComplete below clears
+          // onboardingRestoringProvider and app.dart flips to AppShell.
           Navigator.pop(context);
         },
       ),
-    );
+    ).whenComplete(() {
+      ref.read(onboardingRestoringProvider.notifier).set(false);
+    });
   }
 
   // ------------------------------- name --------------------------------
@@ -515,11 +519,13 @@ class _RestoreSheetState extends ConsumerState<_RestoreSheet> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 16, 24, 32),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
+    return PopScope(
+      canPop: !_busy,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(24, 16, 24, 32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
           Container(
             width: 40,
             height: 4,
@@ -634,6 +640,7 @@ class _RestoreSheetState extends ConsumerState<_RestoreSheet> {
           ],
         ],
       ),
+    ),
     );
   }
 
@@ -751,8 +758,20 @@ class _RestoreSheetState extends ConsumerState<_RestoreSheet> {
         setState(() => _error = l10n.onboardRestoreOnlineSyncEmpty);
         return;
       }
-      setState(() => _status = l10n.onboardRestoreOnlineSyncDownloading);
-      final result = await firstRun.runMigration();
+      setState(
+        () => _status =
+            '${l10n.onboardRestoreOnlineSyncDownloading} (0 / ${preview.total})',
+      );
+      final result = await firstRun.runMigration(
+        onProgress: (pulled) {
+          if (!mounted) return;
+          final clamped = pulled > preview.total ? preview.total : pulled;
+          setState(
+            () => _status =
+                '${l10n.onboardRestoreOnlineSyncDownloading} ($clamped / ${preview.total})',
+          );
+        },
+      );
       if (result.prefs.languageChanged) {
         await ref
             .read(appLocaleProvider.notifier)

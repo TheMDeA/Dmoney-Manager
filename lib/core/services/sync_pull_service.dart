@@ -210,7 +210,10 @@ class SyncPullService {
   /// run is not a failure: the per-table cursors already hold
   /// the applied pages' progress, and the next cycle resumes
   /// from them.
-  Future<SyncPullResult> pullNow({bool Function()? shouldStop}) async {
+  Future<SyncPullResult> pullNow({
+    bool Function()? shouldStop,
+    void Function(int appliedSoFar)? onProgress,
+  }) async {
     if (ownerId == null) {
       return const SyncPullResult(notSignedIn: true);
     }
@@ -319,6 +322,9 @@ class SyncPullService {
               // Best-effort: see above.
             }
           }
+          onProgress?.call(
+            totals.applied + totals.tombstoned + c.applied + c.tombstoned,
+          );
           if (page.length < pageSize) break;
           offset += page.length;
         }

@@ -24,6 +24,7 @@ class MoneyManagerApp extends ConsumerWidget {
     final lockEnabled = ref.watch(lockEnabledProvider);
     final locked = ref.watch(lockedProvider);
     final accounts = ref.watch(accountsStreamProvider);
+    final onboardingRestoring = ref.watch(onboardingRestoringProvider);
     final accentId = ref.watch(accentProvider);
     final languageOverride = ref.watch(appLocaleProvider);
 
@@ -64,24 +65,26 @@ class MoneyManagerApp extends ConsumerWidget {
                   child: AutoBackupListener(child: child!)),
             );
           },
-          home: accounts.when(
-            // No accounts yet -> first-launch onboarding. Existing installs that
-            // already have (seeded) accounts skip straight to the app.
-            data: (list) => list.isEmpty
-                ? const OnboardingScreen()
-                : (lockEnabled && locked)
-                    ? const LockScreen()
-                    : const AppShell(),
-            loading: () => const _BootSplash(),
-            // A database that fails to open must NEVER look like a
-            // loading screen: 3.0.0 showed the splash forever when
-            // the v17->v18 migration threw (2026-11-23). Surface the
-            // error with a retry instead.
-            error: (error, _) => _BootError(
-              error: error,
-              onRetry: () => ref.invalidate(accountsStreamProvider),
-            ),
-          ),
+          home: onboardingRestoring
+              ? const OnboardingScreen()
+              : accounts.when(
+                  // No accounts yet -> first-launch onboarding. Existing installs that
+                  // already have (seeded) accounts skip straight to the app.
+                  data: (list) => list.isEmpty
+                      ? const OnboardingScreen()
+                      : (lockEnabled && locked)
+                          ? const LockScreen()
+                          : const AppShell(),
+                  loading: () => const _BootSplash(),
+                  // A database that fails to open must NEVER look like a
+                  // loading screen: 3.0.0 showed the splash forever when
+                  // the v17->v18 migration threw (2026-11-23). Surface the
+                  // error with a retry instead.
+                  error: (error, _) => _BootError(
+                    error: error,
+                    onRetry: () => ref.invalidate(accountsStreamProvider),
+                  ),
+                ),
         );
       },
     );
