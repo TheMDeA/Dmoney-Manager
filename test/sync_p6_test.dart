@@ -386,13 +386,10 @@ void main() {
       }
       final total = await db.outboxCount();
       expect(total, greaterThan(SyncInitialPushService.chunkSize));
-      // Drive cycles the way the triggers do (follow-up while the
-      // marker is set) until the backlog drains.
-      for (var i = 0; i < 5; i++) {
-        final result = await orchestrator.syncNow();
-        expect(result.error, isNull);
-        if (!orchestrator.initialPushPending) break;
-      }
+      // A single syncNow() drains all 200-row chunks without stopping
+      // after the first 200 rows.
+      final result = await orchestrator.syncNow();
+      expect(result.error, isNull);
       expect(orchestrator.initialPushPending, isFalse);
       expect(await db.outboxCount(), 0);
       expect(AppPrefs.syncInitialPushTotal, isNull);

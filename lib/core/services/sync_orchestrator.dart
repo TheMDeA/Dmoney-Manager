@@ -178,7 +178,7 @@ class SyncOrchestrator {
       // and the marker would never be cleared.
       push = AppPrefs.syncInitialPushTotal != null ||
               pending > SyncInitialPushService.chunkSize
-          ? await initialPushService.pushNextChunk()
+          ? await initialPushService.pushAllChunks()
           : await SyncPushService(
               db: db,
               remote: remote,

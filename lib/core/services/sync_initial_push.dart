@@ -91,4 +91,71 @@ class SyncInitialPushService {
     }
     return result;
   }
+
+  /// Drains the entire initial backlog in bounded 200-row chunks
+  /// within one sync cycle. Each chunk commits and acks its own
+  /// outbox entries as it lands (so the live progress counter
+  /// ticks up and a killed/failed run resumes where it left off).
+  /// Stops immediately on any failure or when no further entries
+  /// can make progress (e.g., only deferred Wi-Fi photos or
+  /// toggled-off accounts remain).
+  Future<SyncPushResult> pushAllChunks() async {
+    var pushed = 0;
+    var skippedUnchanged = 0;
+    var skippedAccountOff = 0;
+    var skippedPhotos = 0;
+    var skippedUnresolved = 0;
+    var skippedStale = 0;
+    var droppedNeverPushed = 0;
+    var skippedMissingFiles = 0;
+    var failed = 0;
+    var remaining = 0;
+    Object? error;
+    var firstFailure = const SyncPushResult().firstFailure;
+
+    while (true) {
+      final chunk = await pushNextChunk();
+      if (chunk.notSignedIn) return chunk;
+      pushed += chunk.pushed;
+      skippedUnchanged += chunk.skippedUnchanged;
+      skippedAccountOff += chunk.skippedAccountOff;
+      skippedPhotos += chunk.skippedPhotos;
+      skippedUnresolved += chunk.skippedUnresolved;
+      skippedStale += chunk.skippedStale;
+      droppedNeverPushed += chunk.droppedNeverPushed;
+      skippedMissingFiles += chunk.skippedMissingFiles;
+      failed += chunk.failed;
+      remaining = chunk.remaining;
+      error ??= chunk.error;
+      firstFailure ??= chunk.firstFailure;
+
+      final progressed =
+          chunk.pushed +
+          chunk.skippedUnchanged +
+          chunk.skippedStale +
+          chunk.droppedNeverPushed +
+          chunk.skippedMissingFiles;
+      if (remaining == 0 || chunk.hasFailures || progressed == 0) {
+        if (!chunk.hasFailures && remaining > 0 && progressed == 0) {
+          await AppPrefs.setSyncInitialPushTotal(null);
+        }
+        break;
+      }
+    }
+
+    return SyncPushResult(
+      pushed: pushed,
+      skippedUnchanged: skippedUnchanged,
+      skippedAccountOff: skippedAccountOff,
+      skippedPhotos: skippedPhotos,
+      skippedUnresolved: skippedUnresolved,
+      skippedStale: skippedStale,
+      droppedNeverPushed: droppedNeverPushed,
+      skippedMissingFiles: skippedMissingFiles,
+      failed: failed,
+      remaining: remaining,
+      error: error,
+      firstFailure: firstFailure,
+    );
+  }
 }
