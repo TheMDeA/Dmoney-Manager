@@ -422,14 +422,12 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
                   )
                 : segmented,
             const SizedBox(height: 16),
-            if (!_editing) _templateRow(context, db, l10n),
+            _templateRow(context, db, l10n),
+            const SizedBox(height: 16),
             Shaker(
               controller: _amountShake,
               child: FormAmountEntry(
                 controller: _amountCtrl,
-                autofocus: !_editing &&
-                    widget.initialAmount == null &&
-                    !widget.ocrFilled,
                 focusNode: _amountFocus,
                 textInputAction: TextInputAction.next,
                 onSubmitted: (_) => _descFocus.requestFocus(),
@@ -623,7 +621,7 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
             ),
             if (!_editing) ...[
               const SizedBox(height: 16),
-              _receiptSection(db, l10n),
+              _receiptSection(l10n),
             ],
             const SizedBox(height: 8),
           ],
@@ -636,32 +634,16 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
   /// Receipt photo attachment: camera/gallery picker, thumbnail preview
   /// (tap for full-screen), and remove. The file is copied into the
   /// receipts folder on save via [AppDatabase.addPhoto].
-  Widget _receiptSection(AppDatabase db, AppLocalizations l10n) {
+  Widget _receiptSection(AppLocalizations l10n) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         FormSectionLabel(l10n.txReceipt),
         if (_photoPath == null)
-          Row(
-            children: [
-              OutlinedButton.icon(
-                onPressed: _pickPhoto,
-                icon: const Icon(Icons.receipt_long_outlined, size: 18),
-                label: Text(l10n.txAttachReceipt),
-              ),
-              const SizedBox(width: 8),
-              Flexible(
-                child: TextButton.icon(
-                  onPressed: () => _saveTemplate(db),
-                  icon: const Icon(Icons.bookmark_add_outlined, size: 18),
-                  label: Text(
-                    l10n.txSaveCurrent,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ),
-            ],
+          OutlinedButton.icon(
+            onPressed: _pickPhoto,
+            icon: const Icon(Icons.receipt_long_outlined, size: 18),
+            label: Text(l10n.txAttachReceipt),
           )
         else
           Row(
@@ -817,39 +799,35 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
       stream: db.watchTransactionTemplates(),
       builder: (context, snap) {
         final templates = snap.data ?? const <TransactionTemplate>[];
-        if (templates.isEmpty) return const SizedBox.shrink();
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              FormSectionLabel(l10n.txTemplates),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    for (final t in templates)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: GestureDetector(
-                          onLongPress: () => _confirmDeleteTemplate(db, t),
-                          child: ChoiceChip(
-                            label: Text(t.name),
-                            selected: false,
-                            onSelected: (_) => _applyTemplate(db, t),
-                          ),
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            FormSectionLabel(l10n.txTemplates),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final t in templates)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: GestureDetector(
+                        onLongPress: () => _confirmDeleteTemplate(db, t),
+                        child: ChoiceChip(
+                          label: Text(t.name),
+                          selected: false,
+                          onSelected: (_) => _applyTemplate(db, t),
                         ),
                       ),
-                    ActionChip(
-                      avatar: const Icon(Icons.add, size: 18),
-                      label: Text(l10n.txSaveCurrent),
-                      onPressed: () => _saveTemplate(db),
                     ),
-                  ],
-                ),
+                  ActionChip(
+                    avatar: const Icon(Icons.add, size: 18),
+                    label: Text(l10n.txSaveCurrent),
+                    onPressed: () => _saveTemplate(db),
+                  ),
+                ],
               ),
-            ],
-          ),
+            ),
+          ],
         );
       },
     );

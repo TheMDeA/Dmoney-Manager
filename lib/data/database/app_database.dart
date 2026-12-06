@@ -1886,22 +1886,6 @@ class AppDatabase extends _$AppDatabase {
   Stream<List<Category>> watchSubcategories(int parentId) =>
       (select(categories)..where((c) => c.parentId.equals(parentId))).watch();
 
-  /// Top-level category ids of [kind] ordered by use count then recency.
-  Stream<List<int>> watchFrequentCategoryIds(String kind) {
-    return customSelect(
-      '''
-      SELECT COALESCE(c.parent_id, c.id) AS top_id
-      FROM transactions t
-      INNER JOIN categories c ON c.id = t.category_id
-      WHERE t.kind = ?
-      GROUP BY top_id
-      ORDER BY COUNT(*) DESC, MAX(t.date) DESC
-      ''',
-      variables: [Variable.withString(kind)],
-      readsFrom: {transactions, categories},
-    ).watch().map((rows) => [for (final r in rows) r.read<int>('top_id')]);
-  }
-
   Stream<List<TransactionWithDetails>> watchTransactions({
     int? limit,
     int? accountId,

@@ -42,7 +42,7 @@ class CategoryPickerSection extends ConsumerWidget {
     required this.selectedId,
     required this.onSelected,
     this.label = 'Category',
-    this.quickPickCount = 7,
+    this.quickPickCount = 3,
     this.lockKind = false,
     this.suggestedId,
   });
@@ -86,47 +86,27 @@ class CategoryPickerSection extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         FormSectionLabel(sectionLabel),
-        StreamBuilder<List<int>>(
-          stream: db.watchFrequentCategoryIds(kind),
-          builder: (context, freqSnap) {
-            final freqIds = freqSnap.data ?? const <int>[];
-            final rankById = <int, int>{
-              for (var i = 0; i < freqIds.length; i++) freqIds[i]: i,
-            };
-            return StreamBuilder<List<Category>>(
-              stream: db.watchCategories(kind: kind, topLevelOnly: true),
-              builder: (context, snap) {
-                final cats = (snap.data ?? const <Category>[]).toList();
-                if (rankById.isNotEmpty) {
-                  cats.sort((a, b) {
-                    final ra = rankById[a.id];
-                    final rb = rankById[b.id];
-                    if (ra != null && rb != null) return ra.compareTo(rb);
-                    if (ra != null) return -1;
-                    if (rb != null) return 1;
-                    final byOrder = a.sortOrder.compareTo(b.sortOrder);
-                    return byOrder != 0 ? byOrder : a.name.compareTo(b.name);
-                  });
-                }
-                // Suggested category jumps to the front so it's always visible.
-                moveCategoryToFront(cats, suggestedId);
-                // Selected category stays visible too. Applied after the
-                // suggestion move so the explicit choice wins.
-                moveCategoryToFront(cats, selectedId);
-                final picks = cats.take(quickPickCount).toList();
-                return GridView.count(
-                  crossAxisCount: 2,
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  mainAxisSpacing: 8,
-                  crossAxisSpacing: 8,
-                  childAspectRatio: 3.4,
-                  children: [
-                    for (final c in picks) _categoryTile(context, c),
-                    _allTile(context),
-                  ],
-                );
-              },
+        StreamBuilder<List<Category>>(
+          stream: db.watchCategories(kind: kind, topLevelOnly: true),
+          builder: (context, snap) {
+            final cats = (snap.data ?? const <Category>[]).toList();
+            // Suggested category jumps to the front so it's always visible.
+            moveCategoryToFront(cats, suggestedId);
+            // Selected category stays visible too. Applied after the
+            // suggestion move so the explicit choice wins.
+            moveCategoryToFront(cats, selectedId);
+            final picks = cats.take(quickPickCount).toList();
+            return GridView.count(
+              crossAxisCount: 2,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              mainAxisSpacing: 8,
+              crossAxisSpacing: 8,
+              childAspectRatio: 3.4,
+              children: [
+                for (final c in picks) _categoryTile(context, c),
+                _allTile(context),
+              ],
             );
           },
         ),

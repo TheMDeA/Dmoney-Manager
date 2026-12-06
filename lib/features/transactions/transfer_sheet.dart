@@ -178,7 +178,6 @@ class _TransferSheetState extends ConsumerState<TransferSheet> {
             FormSectionLabel(l10n.txAmountLabel),
             FormAmountEntry(
               controller: _amountCtrl,
-              autofocus: !_editing && widget.topSlot == null,
             ),
             const SizedBox(height: 16),
             FormSectionLabel(l10n.txWallets),

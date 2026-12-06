@@ -21,7 +21,6 @@ import 'package:dmoney_manager/core/widgets/calculator_sheet.dart';
 import 'package:dmoney_manager/core/widgets/form_sheet.dart';
 import 'package:dmoney_manager/data/database/app_database.dart';
 import 'package:dmoney_manager/features/accounts/active_account_banner.dart';
-import 'package:dmoney_manager/features/categories/category_picker_section.dart';
 import 'package:dmoney_manager/features/home/home_screen.dart';
 import 'package:dmoney_manager/features/search/search_screen.dart';
 import 'package:dmoney_manager/features/settings/sync_conflicts_screen.dart';
@@ -230,7 +229,7 @@ void main() {
 
   group('3. AddTransactionSheet faster logging', () {
     testWidgets(
-      'optional description, Save & add flow, lastWalletId persistence, inline Transfer switch, frequent category sorting',
+      'optional description, Save & add flow, lastWalletId persistence, inline Transfer switch',
       (tester) async {
         tester.view.physicalSize = const Size(1200, 2600);
         tester.view.devicePixelRatio = 2.0;
@@ -239,43 +238,15 @@ void main() {
         final db = openTestDb();
         final seeded = await seedBasicDb(db);
 
-        // Make a less-common category frequent by inserting 3 transactions.
-        final cats = await db.select(db.categories).get();
-        final expCats = cats.where((c) => c.kind == 'expense').toList();
-        final targetCat = expCats.last;
-        for (var i = 0; i < 3; i++) {
-          await db.addTransaction(
-            TransactionsCompanion.insert(
-              walletId: seeded.cashId,
-              categoryId: targetCat.id,
-              kind: 'expense',
-              amount: 10000,
-              date: DateTime(2026, 5, 10),
-            ),
-          );
-        }
-
-        // Verify CategoryPickerSection places targetCat first in quick picks.
-        await tester.pumpWidget(
-          wrapApp(
-            db: db,
-            home: Scaffold(
-              body: CategoryPickerSection(
-                kind: 'expense',
-                selectedId: null,
-                onSelected: (_) {},
-              ),
-            ),
-          ),
-        );
-        await settle(tester);
-        final firstChipText = tester.widget<Text>(
-          find.descendant(
-            of: find.byType(CategoryPickerSection),
-            matching: find.byType(Text),
-          ).at(1),
-        );
-        expect(firstChipText.data, targetCat.name);
+        final expCats =
+            await (db.select(db.categories)
+                  ..where((c) => c.kind.equals('expense') & c.parentId.isNull())
+                  ..orderBy([
+                    (c) => OrderingTerm.asc(c.sortOrder),
+                    (c) => OrderingTerm.asc(c.name),
+                  ]))
+                .get();
+        final targetCat = expCats.first;
 
         // Open AddTransactionSheet inside a ScaffoldMessenger host.
         await tester.pumpWidget(
