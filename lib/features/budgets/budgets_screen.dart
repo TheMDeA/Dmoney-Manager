@@ -496,7 +496,7 @@ class BudgetsScreen extends ConsumerWidget {
                     d.colorHex,
                   ).withValues(alpha: 0.2),
                   child: Text(
-                    d.person.characters.first,
+                    d.person.isEmpty ? '?' : d.person.characters.first.toUpperCase(),
                     style: TextStyle(color: colorFromHex(d.colorHex)),
                   ),
                 ),
@@ -510,9 +510,11 @@ class BudgetsScreen extends ConsumerWidget {
                   hidden
                       ? maskMoneyText(formatMoney(d.amount))
                       : formatMoney(d.amount),
-                  style: AppTextStyles.amount(
-                    size: 15,
-                  ).copyWith(color: AppColors.expense),
+                  style: AppTextStyles.amount(size: 15).copyWith(
+                    color: d.direction == 'receivable'
+                        ? context.income
+                        : context.expense,
+                  ),
                 ),
               ),
           ],

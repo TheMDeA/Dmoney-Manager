@@ -34,7 +34,7 @@ class AmountText extends StatelessWidget {
     return Text(
       hidden ? maskMoneyText(text) : text,
       style: AppTextStyles.amount(size: size, weight: weight).copyWith(
-        color: isIncome ? AppColors.income : AppColors.expense,
+        color: isIncome ? context.income : context.expense,
       ),
     );
   }

@@ -16,12 +16,15 @@ Future<int?> showCalculatorSheet(BuildContext context,
   return showModalBottomSheet<int>(
     context: context,
     isScrollControlled: true,
+    useSafeArea: true,
     builder: (_) => CalculatorSheet(initialValue: initialValue),
   );
 }
 
 /// Mini calculator keypad: builds an arithmetic expression with a live
-/// result preview. "=" pops the sheet with the rounded integer result.
+/// result preview. First "=" on a compound expression evaluates in place
+/// so you can keep calculating; tapping "=" on a finished value (or
+/// tapping the preview result) pops with the non-negative rounded integer.
 class CalculatorSheet extends StatefulWidget {
   const CalculatorSheet({super.key, this.initialValue = 0});
 
@@ -61,6 +64,9 @@ class _CalculatorSheetState extends State<CalculatorSheet>
 
   bool _isOp(String c) => c == '+' || c == '-' || c == '*' || c == '/';
 
+  bool _isDigitChar(String c) =>
+      c.length == 1 && c.compareTo('0') >= 0 && c.compareTo('9') <= 0;
+
   void _input(String key) {
     setState(() {
       switch (key) {
@@ -85,10 +91,18 @@ class _CalculatorSheetState extends State<CalculatorSheet>
               _expr[_expr.length - 1] != '(') {
             _expr += ')';
           }
+        case '%':
+          if (_expr.isNotEmpty) {
+            final last = _expr[_expr.length - 1];
+            if (_isDigitChar(last) || last == ')') {
+              _expr += '%';
+            }
+          }
         case '.':
           // One dot per number segment.
-          final seg = _expr.split(RegExp(r'[+\-*/()]')).last;
-          if (!seg.contains('.')) {
+          final seg = _expr.split(RegExp(r'[+\-*/()%]')).last;
+          if (!seg.contains('.') &&
+              (_expr.isEmpty || _expr[_expr.length - 1] != '%')) {
             _expr += _expr.isEmpty || _isOp(_expr[_expr.length - 1]) ||
                     _expr[_expr.length - 1] == '('
                 ? '0.'
@@ -113,7 +127,11 @@ class _CalculatorSheetState extends State<CalculatorSheet>
           } else if (key == '-') {
             _expr += '-';
           }
+        case '000':
+          if (_expr.isNotEmpty && _expr[_expr.length - 1] == '%') break;
+          _expr += '000';
         default: // digits
+          if (_expr.isNotEmpty && _expr[_expr.length - 1] == '%') break;
           _expr += key;
       }
     });
@@ -121,15 +139,21 @@ class _CalculatorSheetState extends State<CalculatorSheet>
 
   void _apply() {
     final r = _result;
-    if (r == null) {
-      // Nothing valid to apply — wiggle the display instead of
-      // silently ignoring the tap.
+    if (r == null || r < 0) {
+      // Nothing valid (or negative total, which amounts can't hold) —
+      // wiggle the display instead of popping a corrupted positive number.
       _shake.forward(from: 0);
       Haptics.medium();
       return;
     }
+    final rounded = r.round();
+    if (RegExp(r'[+\-*/%(]').hasMatch(_expr)) {
+      Haptics.select();
+      setState(() => _expr = rounded.toString());
+      return;
+    }
     Haptics.medium();
-    Navigator.of(context).pop(r.round());
+    Navigator.of(context).pop(rounded);
   }
 
   String _pretty(String expr) {
@@ -168,9 +192,15 @@ class _CalculatorSheetState extends State<CalculatorSheet>
     }
   }
 
+  String _formatPreview(int rounded) => rounded < 0
+      ? '-${formatAmountInput(-rounded)}'
+      : formatAmountInput(rounded);
+
   @override
   Widget build(BuildContext context) {
     final result = _result;
+    final rounded = result?.round();
+    final isNegative = rounded != null && rounded < 0;
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
@@ -208,26 +238,39 @@ class _CalculatorSheetState extends State<CalculatorSheet>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    Text(
-                      _pretty(_expr.isEmpty ? '0' : _expr),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 20,
-                        color: context.textMuted,
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      reverse: true,
+                      child: Text(
+                        _pretty(_expr.isEmpty ? '0' : _expr),
+                        maxLines: 1,
+                        softWrap: false,
+                        style: TextStyle(
+                          fontSize: 20,
+                          color: context.textMuted,
+                        ),
                       ),
                     ),
                     const SizedBox(height: 4),
-                    Text(
-                      result == null
-                          ? ''
-                          : '= ${formatAmountInput(result.round())}',
-                      style: TextStyle(
-                        fontSize: 32,
-                        fontWeight: FontWeight.w800,
-                        color: result == null
-                            ? context.textMuted
-                            : context.accent,
+                    InkWell(
+                      onTap: rounded != null && rounded >= 0
+                          ? () {
+                              Haptics.medium();
+                              Navigator.of(context).pop(rounded);
+                            }
+                          : null,
+                      borderRadius: BorderRadius.circular(8),
+                      child: Text(
+                        rounded == null ? '' : '= ${_formatPreview(rounded)}',
+                        style: TextStyle(
+                          fontSize: 32,
+                          fontWeight: FontWeight.w800,
+                          color: rounded == null
+                              ? context.textMuted
+                              : isNegative
+                                  ? context.expense
+                                  : context.accent,
+                        ),
                       ),
                     ),
                   ],
@@ -235,11 +278,11 @@ class _CalculatorSheetState extends State<CalculatorSheet>
               ),
             ),
             const SizedBox(height: 12),
-            _row(['C', '(', ')', '÷'], isOpKey: (k) => k != 'C'),
+            _row(['C', '(', ')', '%', '÷'], isOpKey: (k) => k != 'C'),
             _row(['7', '8', '9', '×']),
             _row(['4', '5', '6', '−']),
             _row(['1', '2', '3', '+']),
-            _row(['0', '.', 'back', '=']),
+            _row(['000', '0', '.', 'back', '=']),
           ],
         ),
       ),
@@ -267,6 +310,7 @@ class _CalculatorSheetState extends State<CalculatorSheet>
         key == '÷' ||
         key == '−' ||
         key == '+' ||
+        key == '%' ||
         key == '=';
     final danger = key == 'C';
     Widget label;
@@ -275,8 +319,10 @@ class _CalculatorSheetState extends State<CalculatorSheet>
     } else {
       label = Text(
         key,
-        style: const TextStyle(
-            fontSize: 22, fontWeight: FontWeight.w600),
+        style: TextStyle(
+          fontSize: key == '000' ? 18 : 22,
+          fontWeight: FontWeight.w600,
+        ),
       );
     }
     return Pressable(
@@ -285,7 +331,7 @@ class _CalculatorSheetState extends State<CalculatorSheet>
         color: key == '='
             ? context.accent
             : danger
-                ? AppColors.expense.withValues(alpha: 0.14)
+                ? context.expense.withValues(alpha: 0.14)
                 : context.raised,
         borderRadius: BorderRadius.circular(14),
         child: InkWell(
@@ -337,7 +383,7 @@ class _CalculatorSheetState extends State<CalculatorSheet>
                 : IconTheme(
                     data: IconThemeData(
                       color: danger
-                          ? AppColors.expense
+                          ? context.expense
                           : opKey
                               ? context.accent
                               : context.textPrimary,
@@ -347,7 +393,7 @@ class _CalculatorSheetState extends State<CalculatorSheet>
                         fontSize: 22,
                         fontWeight: FontWeight.w600,
                         color: danger
-                            ? AppColors.expense
+                            ? context.expense
                             : opKey
                                 ? context.accent
                                 : context.textPrimary,

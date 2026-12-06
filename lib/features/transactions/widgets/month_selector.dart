@@ -174,7 +174,7 @@ class _MonthPickerState extends State<MonthPicker> {
                         style: TextStyle(
                           fontWeight: FontWeight.w600,
                           color: selected
-                              ? Colors.white
+                              ? onAccent(context.accent)
                               : future
                                   ? context.textMuted.withValues(alpha: 0.4)
                                   : context.textPrimary,

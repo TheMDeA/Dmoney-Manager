@@ -13,6 +13,7 @@ import '../../core/utils/haptics.dart';
 import '../../core/theme/app_text_styles.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/empty_state.dart';
+import '../../core/widgets/form_sheet.dart';
 import '../../data/database/app_database.dart';
 import '../../state/providers.dart';
 import 'debt_detail_screen.dart';
@@ -42,13 +43,10 @@ class _DebtsScreenState extends ConsumerState<DebtsScreen> {
             tooltip: l10n.debtAddTooltip,
             onPressed: () {
               Haptics.select();
-              showModalBottomSheet(
-              context: context,
-              isScrollControlled: true,
-              useSafeArea: true,
-              builder: (_) =>
-                  AddDebtSheet(initialDirection: _direction),
-            );
+              showFormSheet(
+                context,
+                (_) => AddDebtSheet(initialDirection: _direction),
+              );
             },
             icon: const Icon(Icons.add),
           ),
@@ -61,6 +59,9 @@ class _DebtsScreenState extends ConsumerState<DebtsScreen> {
           final outstanding = debts.where((d) => !d.isPaid).toList();
           final paid = debts.where((d) => d.isPaid).toList();
           final paidTotal = paid.fold<int>(0, (s, d) => s + d.amount);
+          final outstandingColor = _direction == 'receivable'
+              ? context.income
+              : context.expense;
 
           // Amounts still owed, per debt: payments reduce what is left,
           // floored at zero. The list is small and each total is one
@@ -97,8 +98,15 @@ class _DebtsScreenState extends ConsumerState<DebtsScreen> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  _band(context, _direction == 'payable' ? l10n.debtNotYetPay : l10n.debtNotYetReceived,
-                      outstandingTotal, hidden),
+                  _band(
+                    context,
+                    _direction == 'payable'
+                        ? l10n.debtNotYetPay
+                        : l10n.debtNotYetReceived,
+                    outstandingTotal,
+                    hidden,
+                    outstandingColor,
+                  ),
                   if (outstanding.isEmpty)
                     EmptyState(
                         icon: Icons.handshake_outlined,
@@ -118,7 +126,15 @@ class _DebtsScreenState extends ConsumerState<DebtsScreen> {
                         ),
                       ),
                   const SizedBox(height: 8),
-                  _band(context, _direction == 'payable' ? l10n.debtPaid : l10n.debtReceived, paidTotal, hidden),
+                  _band(
+                    context,
+                    _direction == 'payable'
+                        ? l10n.debtPaid
+                        : l10n.debtReceived,
+                    paidTotal,
+                    hidden,
+                    context.textMuted,
+                  ),
                   for (var i = 0; i < paid.length; i++)
                     Entrance(
                       key: ValueKey(paid[i].id),
@@ -134,25 +150,36 @@ class _DebtsScreenState extends ConsumerState<DebtsScreen> {
     );
   }
 
-  Widget _band(BuildContext context, String label, int total, bool hidden) {
+  Widget _band(
+    BuildContext context,
+    String label,
+    int total,
+    bool hidden,
+    Color amountColor,
+  ) {
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.symmetric(vertical: 8),
       padding: const EdgeInsets.symmetric(vertical: 12),
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
+        color: Theme.of(context)
+            .colorScheme
+            .surfaceContainerHighest
+            .withValues(alpha: 0.6),
         borderRadius: BorderRadius.circular(12),
       ),
       child: Center(
-        child: RichText(
-          text: TextSpan(
+        child: Text.rich(
+          TextSpan(
             style: Theme.of(context).textTheme.bodyMedium,
             children: [
               TextSpan(text: '$label  '),
               TextSpan(
                 text: hidden ? maskMoneyText(formatMoney(total)) : formatMoney(total),
-                style: const TextStyle(
-                    color: AppColors.expense, fontWeight: FontWeight.w700),
+                style: TextStyle(
+                  color: amountColor,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ],
           ),
@@ -165,6 +192,21 @@ class _DebtsScreenState extends ConsumerState<DebtsScreen> {
   int _remaining(int amount, int paid) =>
       amount - paid < 0 ? 0 : amount - paid;
 
+  Future<void> _applyPaidState(WidgetRef ref, Debt d, bool nowPaid) async {
+    await ref.read(databaseProvider).setDebtPaid(d.id, nowPaid);
+    if (nowPaid) {
+      await NotificationService.cancelDebtReminder(d.id);
+    } else if (d.dueDate != null && AppPrefs.debtReminders) {
+      await NotificationService.scheduleDebtReminder(
+        debtId: d.id,
+        person: d.person,
+        amount: d.amount,
+        payable: d.direction == 'payable',
+        dueDate: d.dueDate!,
+      );
+    }
+  }
+
   Widget _debtTile(
     BuildContext context,
     WidgetRef ref,
@@ -175,32 +217,53 @@ class _DebtsScreenState extends ConsumerState<DebtsScreen> {
     final l10n = AppLocalizations.of(context)!;
     final hidden = ref.watch(balanceHiddenProvider);
     final color = colorFromHex(d.colorHex);
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final isOverdue = !paid && d.dueDate != null && d.dueDate!.isBefore(today);
+    final dueColor = isOverdue ? context.expense : context.warning;
+    final amountColor = paid
+        ? context.textMuted
+        : (d.direction == 'receivable' ? context.income : context.expense);
+
     return Dismissible(
       key: ValueKey(d.id),
+      direction: paid
+          ? DismissDirection.endToStart
+          : DismissDirection.startToEnd,
       background: Container(
         alignment: Alignment.centerLeft,
         padding: const EdgeInsets.only(left: 20),
-        child: const Icon(Icons.check, color: AppColors.income),
+        child: Icon(Icons.check, color: context.income),
       ),
       secondaryBackground: Container(
         alignment: Alignment.centerRight,
         padding: const EdgeInsets.only(right: 20),
-        child: const Icon(Icons.undo, color: AppColors.warning),
+        child: Icon(Icons.undo, color: context.warning),
       ),
       confirmDismiss: (direction) async {
-        final nowPaid = !d.isPaid;
-        await ref.read(databaseProvider).setDebtPaid(d.id, nowPaid);
-        if (nowPaid) {
-          await NotificationService.cancelDebtReminder(d.id);
-        } else if (d.dueDate != null && AppPrefs.debtReminders) {
-          await NotificationService.scheduleDebtReminder(
-            debtId: d.id,
-            person: d.person,
-            amount: d.amount,
-            payable: d.direction == 'payable',
-            dueDate: d.dueDate!,
+        final messenger = ScaffoldMessenger.of(context);
+        final nowPaid = direction == DismissDirection.startToEnd;
+        Haptics.medium();
+        await _applyPaidState(ref, d, nowPaid);
+        final stateLabel = nowPaid
+            ? (d.direction == 'payable' ? l10n.debtPaid : l10n.debtReceived)
+            : (d.direction == 'payable'
+                ? l10n.debtNotYetPay
+                : l10n.debtNotYetReceived);
+        messenger
+          ..clearSnackBars()
+          ..showSnackBar(
+            SnackBar(
+              duration: const Duration(seconds: 5),
+              content: Text('${d.person} — $stateLabel'),
+              action: SnackBarAction(
+                label: l10n.txUndo,
+                onPressed: () {
+                  _applyPaidState(ref, d, !nowPaid);
+                },
+              ),
+            ),
           );
-        }
         return false;
       },
       child: ListTile(
@@ -220,7 +283,7 @@ class _DebtsScreenState extends ConsumerState<DebtsScreen> {
         leading: CircleAvatar(
           backgroundColor: color,
           child: Text(
-            d.person.characters.first.toUpperCase(),
+            d.person.isEmpty ? '?' : d.person.characters.first.toUpperCase(),
             style: TextStyle(color: onAccent(color), fontWeight: FontWeight.w700),
           ),
         ),
@@ -237,12 +300,12 @@ class _DebtsScreenState extends ConsumerState<DebtsScreen> {
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                   decoration: BoxDecoration(
-                    color: AppColors.warning.withValues(alpha: 0.15),
+                    color: dueColor.withValues(alpha: 0.15),
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Text(l10n.debtDue(formatDate(d.dueDate!)),
-                      style: const TextStyle(
-                          color: AppColors.warning, fontSize: 11)),
+                      style: TextStyle(
+                          color: dueColor, fontSize: 11)),
                 ),
               ),
           ],
@@ -252,7 +315,7 @@ class _DebtsScreenState extends ConsumerState<DebtsScreen> {
               ? maskMoneyText(formatMoney(remaining ?? d.amount))
               : formatMoney(remaining ?? d.amount),
           style: AppTextStyles.amount(size: 15).copyWith(
-            color: AppColors.expense,
+            color: amountColor,
             decoration: paid ? TextDecoration.lineThrough : null,
           ),
         ),

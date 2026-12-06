@@ -9,12 +9,13 @@ import '../../core/theme/app_colors.dart';
 import '../../data/database/app_database.dart';
 import '../../state/providers.dart';
 import 'add_transaction_sheet.dart';
+import 'transfer_sheet.dart';
 
 /// Shared edit/delete flows, used by the transaction tile (swipe actions)
 /// and the transaction detail screen (app-bar buttons).
 
-/// Opens the edit sheet for [details], honoring the transfer/debt
-/// restrictions. Returns true when the sheet was opened.
+/// Opens the edit sheet for [details], honoring debt restrictions.
+/// Returns true when the sheet was opened.
 Future<bool> editTransaction(
   BuildContext context,
   TransactionWithDetails details,
@@ -22,10 +23,8 @@ Future<bool> editTransaction(
   final l10n = AppLocalizations.of(context)!;
   final t = details.transaction;
   if (t.kind == 'transfer') {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(l10n.txTransferEdit)));
-    return false;
+    await showSnackSheet(context, (_) => TransferSheet(existing: details));
+    return true;
   }
   if (t.debtId != null) {
     ScaffoldMessenger.of(

@@ -748,6 +748,8 @@ class BackupService {
       'syncFailureMode',
       'syncPhotosOnMobileData',
       'syncLastOwnerId',
+      'lastWalletId',
+      'recentSearches',
     };
     for (final entry in map.entries) {
       final key = entry.key;

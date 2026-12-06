@@ -38,6 +38,8 @@ class _ScreenHeaderState extends ConsumerState<ScreenHeader>
   /// Per-letter animation length, as a fraction of the controller duration.
   static const _letterLen = 0.32;
 
+  bool _initialChecked = false;
+
   @override
   void initState() {
     super.initState();
@@ -45,6 +47,13 @@ class _ScreenHeaderState extends ConsumerState<ScreenHeader>
       vsync: this,
       duration: const Duration(milliseconds: 700),
     );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_initialChecked) return;
+    _initialChecked = true;
     if (ref.read(tabIndexProvider) == widget.tabIndex) {
       _play();
     }
@@ -57,7 +66,7 @@ class _ScreenHeaderState extends ConsumerState<ScreenHeader>
   }
 
   void _play() {
-    if (MediaQuery.of(context).disableAnimations) {
+    if (MediaQuery.disableAnimationsOf(context)) {
       _controller.value = 1;
     } else {
       _controller.forward(from: 0);

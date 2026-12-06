@@ -11,8 +11,10 @@ import '../../core/services/sync_first_run.dart';
 import '../../core/services/sync_reset_service.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/widgets/app_page_route.dart';
 import '../../data/database/app_database.dart';
 import '../../state/providers.dart';
+import 'sync_conflicts_screen.dart';
 
 /// "Online sync" (Settings → Manage): status, Sync now, sign
 /// in/out, per-account toggles (idea #3), the device list (idea
@@ -604,6 +606,29 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
                 ],
               ),
             ),
+          ),
+          StreamBuilder<List<SyncConflict>>(
+            stream: db.watchSyncConflicts(),
+            builder: (context, snapshot) {
+              final conflicts = snapshot.data ?? const [];
+              if (conflicts.isEmpty) return const SizedBox.shrink();
+              return Card(
+                color: context.warning.withValues(alpha: 0.12),
+                margin: const EdgeInsets.only(bottom: 12),
+                child: ListTile(
+                  leading: Icon(
+                    Icons.warning_amber_rounded,
+                    color: context.warning,
+                  ),
+                  title: Text(l10n.syncConflictsTitle),
+                  subtitle: Text(l10n.syncConflictsToReview(conflicts.length)),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(
+                    AppPageRoute(builder: (_) => const SyncConflictsScreen()),
+                  ),
+                ),
+              );
+            },
           ),
           _sectionHeader(l10n.syncLogTitle),
           StreamBuilder<List<SyncLogData>>(

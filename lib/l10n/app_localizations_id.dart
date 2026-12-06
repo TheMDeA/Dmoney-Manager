@@ -3409,4 +3409,35 @@ class AppLocalizationsId extends AppLocalizations {
   @override
   String get syncSettingsPhotosMobileTitle =>
       'Unggah foto struk lewat data seluler';
+
+  @override
+  String get txSaveAndAdd => 'Simpan & tambah';
+
+  @override
+  String txPayFullOwed(Object amount) {
+    return 'Bayar lunas ($amount)';
+  }
+
+  @override
+  String searchResultCount(Object count) {
+    return '$count hasil';
+  }
+
+  @override
+  String get syncConflictsCurrent => 'Saat ini';
+
+  @override
+  String get syncConflictsOverwrittenLabel => 'Ditindih';
+
+  @override
+  String get syncConflictsDeleted => 'Dihapus di perangkat lain';
+
+  @override
+  String get syncConflictsDismissed => 'Konflik diabaikan';
+
+  @override
+  String get syncStatusAttention => 'Sinkronisasi perlu perhatian';
+
+  @override
+  String get fabQuickActions => 'Tambah cepat';
 }

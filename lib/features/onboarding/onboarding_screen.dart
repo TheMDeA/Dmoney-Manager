@@ -4,6 +4,7 @@ import 'package:dmoney_manager/l10n/app_localizations.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -12,12 +13,14 @@ import '../../core/services/backup_service.dart';
 import '../../core/services/drive_backup_service.dart';
 import '../../core/services/supabase_auth_service.dart';
 import '../../core/services/sync_first_run.dart';
-import '../../core/theme/app_colors.dart';
-import '../tour/feature_tour_screen.dart';import '../../core/theme/app_motion.dart';
 import '../../core/theme/app_accents.dart';
+import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_motion.dart';
+import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../data/database/app_database.dart';
 import '../../state/providers.dart';
+import '../tour/feature_tour_screen.dart';
 import 'widgets/numeric_keypad.dart';
 import 'widgets/onboarding_art.dart';
 
@@ -66,20 +69,51 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     super.dispose();
   }
 
+  /// Resolves the bright accent color even when the outer app theme is Light
+  /// (where `colorScheme.primary` is darkened for white surfaces while
+  /// `secondaryContainer` holds the bright accent).
+  Color _darkAccent(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Theme.of(context).brightness == Brightness.dark
+        ? scheme.primary
+        : scheme.secondaryContainer;
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    return Scaffold(
-      backgroundColor: AppColors.bgBase,
-      body: SafeArea(
-        child: AnimatedSwitcher(
-          duration: AppMotion.normal,
-          child: switch (_step) {
-            0 => _welcomeStep(key: const ValueKey(0), l10n: l10n),
-            1 => _nameStep(key: const ValueKey(1), l10n: l10n),
-            2 => _currencyStep(key: const ValueKey(2), l10n: l10n),
-            _ => _amountStep(key: const ValueKey(3), l10n: l10n),
-          },
+    final darkAccent = _darkAccent(context);
+    return Theme(
+      data: AppTheme.dark(darkAccent),
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: AppTheme.overlayStyle(Brightness.dark),
+        child: Builder(
+          builder: (context) => Scaffold(
+            backgroundColor: AppColors.bgBase,
+            body: SafeArea(
+              child: AnimatedSwitcher(
+                duration: AppMotion.normal,
+                child: switch (_step) {
+                  0 => _welcomeStep(
+                    context,
+                    key: const ValueKey(0),
+                    l10n: l10n,
+                  ),
+                  1 => _nameStep(context, key: const ValueKey(1), l10n: l10n),
+                  2 => _currencyStep(
+                    context,
+                    key: const ValueKey(2),
+                    l10n: l10n,
+                  ),
+                  _ => _amountStep(
+                    context,
+                    key: const ValueKey(3),
+                    l10n: l10n,
+                  ),
+                },
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -87,7 +121,11 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
 
   // ------------------------------ welcome ------------------------------
 
-  Widget _welcomeStep({required Key key, required AppLocalizations l10n}) {
+  Widget _welcomeStep(
+    BuildContext context, {
+    required Key key,
+    required AppLocalizations l10n,
+  }) {
     final welcomePages = _welcomePages(l10n);
     return Container(
       key: key,
@@ -148,16 +186,17 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
           ),
           const SizedBox(height: 28),
           _primaryButton(
+            context,
             l10n.onboardGetStarted,
             () => setState(() => _step = 1),
           ),
           const SizedBox(height: 8),
           TextButton(
-            onPressed: _showRestoreSheet,
+            onPressed: () => _showRestoreSheet(context),
             child: Text(
               l10n.onboardRestoreData,
-              style: const TextStyle(
-                color: AppColors.brandBlue,
+              style: TextStyle(
+                color: context.accent,
                 fontWeight: FontWeight.w600,
                 letterSpacing: 0.5,
               ),
@@ -168,7 +207,8 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     );
   }
 
-  void _showRestoreSheet() {
+  void _showRestoreSheet(BuildContext context) {
+    final darkTheme = Theme.of(context);
     ref.read(onboardingRestoringProvider.notifier).set(true);
     showModalBottomSheet(
       context: context,
@@ -176,14 +216,17 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (context) => _RestoreSheet(
-        onRestored: () {
-          // Returning user with their own data -> no tour needed.
-          AppPrefs.setHasSeenTour(true);
-          // Close the sheet; whenComplete below clears
-          // onboardingRestoringProvider and app.dart flips to AppShell.
-          Navigator.pop(context);
-        },
+      builder: (_) => Theme(
+        data: darkTheme,
+        child: _RestoreSheet(
+          onRestored: () {
+            // Returning user with their own data -> no tour needed.
+            AppPrefs.setHasSeenTour(true);
+            // Close the sheet; whenComplete below clears
+            // onboardingRestoringProvider and app.dart flips to AppShell.
+            Navigator.pop(context);
+          },
+        ),
       ),
     ).whenComplete(() {
       ref.read(onboardingRestoringProvider.notifier).set(false);
@@ -192,7 +235,11 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
 
   // ------------------------------- name --------------------------------
 
-  Widget _nameStep({required Key key, required AppLocalizations l10n}) {
+  Widget _nameStep(
+    BuildContext context, {
+    required Key key,
+    required AppLocalizations l10n,
+  }) {
     final canNext = _nameController.text.trim().isNotEmpty;
     return Container(
       key: key,
@@ -235,6 +282,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
           ),
           const Spacer(),
           _primaryButton(
+            context,
             l10n.onboardNext,
             canNext ? () => setState(() => _step = 2) : null,
           ),
@@ -245,7 +293,11 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
 
   // ------------------------------ currency ------------------------------
 
-  Widget _currencyStep({required Key key, required AppLocalizations l10n}) {
+  Widget _currencyStep(
+    BuildContext context, {
+    required Key key,
+    required AppLocalizations l10n,
+  }) {
     final selected = currencyByCode(_currency);
     return Container(
       key: key,
@@ -267,7 +319,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
           ),
           const SizedBox(height: 24),
           InkWell(
-            onTap: () => _pickCurrency(l10n),
+            onTap: () => _pickCurrency(context, l10n),
             borderRadius: BorderRadius.circular(12),
             child: Container(
               padding:
@@ -292,47 +344,55 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
             ),
           ),
           const Spacer(),
-          _primaryButton(l10n.onboardNext, () => setState(() => _step = 3)),
+          _primaryButton(
+            context,
+            l10n.onboardNext,
+            () => setState(() => _step = 3),
+          ),
         ],
       ),
     );
   }
 
-  void _pickCurrency(AppLocalizations l10n) {
+  void _pickCurrency(BuildContext context, AppLocalizations l10n) {
+    final darkTheme = Theme.of(context);
     showModalBottomSheet(
       context: context,
       backgroundColor: AppColors.bgSurface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (context) => SafeArea(
-        child: ListView.builder(
-          shrinkWrap: true,
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          itemCount: supportedCurrencies.length,
-          itemBuilder: (context, i) {
-            final c = supportedCurrencies[i];
-            final isSelected = c.code == _currency;
-            return ListTile(
-              title: Text(
-                c.label,
-                style: TextStyle(
-                  color: isSelected
-                      ? context.accent
-                      : AppColors.textPrimary,
-                  fontWeight:
-                      isSelected ? FontWeight.w600 : FontWeight.normal,
+      builder: (_) => Theme(
+        data: darkTheme,
+        child: SafeArea(
+          child: ListView.builder(
+            shrinkWrap: true,
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            itemCount: supportedCurrencies.length,
+            itemBuilder: (sheetContext, i) {
+              final c = supportedCurrencies[i];
+              final isSelected = c.code == _currency;
+              return ListTile(
+                title: Text(
+                  c.label,
+                  style: TextStyle(
+                    color: isSelected
+                        ? sheetContext.accent
+                        : AppColors.textPrimary,
+                    fontWeight:
+                        isSelected ? FontWeight.w600 : FontWeight.normal,
+                  ),
                 ),
-              ),
-              trailing: isSelected
-                  ? Icon(Icons.check, color: context.accent)
-                  : null,
-              onTap: () {
-                setState(() => _currency = c.code);
-                Navigator.pop(context);
-              },
-            );
-          },
+                trailing: isSelected
+                    ? Icon(Icons.check, color: sheetContext.accent)
+                    : null,
+                onTap: () {
+                  setState(() => _currency = c.code);
+                  Navigator.pop(sheetContext);
+                },
+              );
+            },
+          ),
         ),
       ),
     );
@@ -340,7 +400,12 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
 
   // ------------------------------- amount -------------------------------
 
-  Widget _amountStep({required Key key, required AppLocalizations l10n}) {
+  Widget _amountStep(
+    BuildContext context, {
+    required Key key,
+    required AppLocalizations l10n,
+  }) {
+    final fabFg = onAccent(context.accent);
     return Container(
       key: key,
       padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
@@ -353,8 +418,8 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
               onPressed: _finishing ? null : () => _finish(skip: true),
               child: Text(
                 l10n.onboardSkip,
-                style: const TextStyle(
-                  color: AppColors.brandBlue,
+                style: TextStyle(
+                  color: context.accent,
                   fontWeight: FontWeight.w600,
                   letterSpacing: 0.5,
                 ),
@@ -409,15 +474,17 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
             child: FloatingActionButton(
               onPressed: _finishing ? null : () => _finish(skip: false),
               backgroundColor: context.accent,
+              foregroundColor: fabFg,
               child: _finishing
-                  ? const SizedBox(
+                  ? SizedBox(
                       width: 24,
                       height: 24,
                       child: CircularProgressIndicator(
-                          strokeWidth: 2.5, color: AppColors.bgBase),
+                        strokeWidth: 2.5,
+                        color: fabFg,
+                      ),
                     )
-                  : const Icon(Icons.check,
-                      color: AppColors.bgBase, size: 28),
+                  : Icon(Icons.check, color: fabFg, size: 28),
             ),
           ),
         ],
@@ -477,7 +544,12 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     );
   }
 
-  Widget _primaryButton(String label, VoidCallback? onPressed) {
+  Widget _primaryButton(
+    BuildContext context,
+    String label,
+    VoidCallback? onPressed,
+  ) {
+    final fg = onAccent(context.accent);
     return SizedBox(
       height: 56,
       child: FilledButton(
@@ -485,8 +557,8 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
         style: FilledButton.styleFrom(
           backgroundColor: context.accent,
           disabledBackgroundColor: context.accent.withValues(alpha: 0.35),
-          foregroundColor: AppColors.bgBase,
-          disabledForegroundColor: AppColors.bgBase.withValues(alpha: 0.5),
+          foregroundColor: fg,
+          disabledForegroundColor: fg.withValues(alpha: 0.5),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(28),
           ),
@@ -583,7 +655,7 @@ class _RestoreSheetState extends ConsumerState<_RestoreSheet> {
                 icon: const Icon(Icons.cloud_download_outlined, size: 20),
                 style: FilledButton.styleFrom(
                   backgroundColor: context.accent,
-                  foregroundColor: AppColors.bgBase,
+                  foregroundColor: onAccent(context.accent),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(28),
                   ),
@@ -671,32 +743,36 @@ class _RestoreSheetState extends ConsumerState<_RestoreSheet> {
           _busy = false;
           _status = null;
         });
+        final darkTheme = Theme.of(context);
         chosen = await showDialog<DriveBackup>(
           context: context,
-          builder: (ctx) => SimpleDialog(
-            title: Text(l10n.onboardRestoreGoogleDrivePick),
-            children: [
-              for (final b in backups)
-                SimpleDialogOption(
-                  onPressed: () => Navigator.of(ctx).pop(b),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        formatDateTime(b.createdAt.toLocal()),
-                        style: const TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                      Text(
-                        b.name,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: AppColors.textMuted,
+          builder: (ctx) => Theme(
+            data: darkTheme,
+            child: SimpleDialog(
+              title: Text(l10n.onboardRestoreGoogleDrivePick),
+              children: [
+                for (final b in backups)
+                  SimpleDialogOption(
+                    onPressed: () => Navigator.of(ctx).pop(b),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          formatDateTime(b.createdAt.toLocal()),
+                          style: const TextStyle(fontWeight: FontWeight.w600),
                         ),
-                      ),
-                    ],
+                        Text(
+                          b.name,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: AppColors.textMuted,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         );
         if (chosen == null || !mounted) return;

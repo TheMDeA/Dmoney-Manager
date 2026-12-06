@@ -4,7 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/services/supabase_auth_service.dart';
 import '../../core/services/update_service.dart';
+import '../../core/theme/app_accents.dart';
+import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_motion.dart';
 import '../../core/utils/haptics.dart';
 import '../budgets/budgets_screen.dart';
@@ -14,6 +17,7 @@ import '../settings/settings_screen.dart';
 import '../settings/update_sheet.dart';
 import '../stats/stats_screen.dart';
 import '../transactions/add_transaction_sheet.dart';
+import '../transactions/transfer_sheet.dart';
 import '../tour/feature_tour_screen.dart';
 import '../wallets/wallets_screen.dart';
 import '../../core/services/app_prefs.dart';
@@ -21,8 +25,9 @@ import '../../state/providers.dart';
 
 /// Bottom navigation with a center-docked FAB opening the add-transaction sheet.
 ///
-/// Tabs swipe left/right via [PageView]; tapping a nav item animates to it.
-/// External jumps (e.g. goal spotlight → Budgets) animate through the same path.
+/// Tapping a nav item animates to it via [PageView] (swipe between tabs is
+/// disabled so horizontal chart/list gestures never contend with page paging);
+/// external jumps (e.g. goal spotlight → Budgets) animate through the same path.
 class AppShell extends ConsumerStatefulWidget {
   const AppShell({super.key});
 
@@ -34,13 +39,13 @@ class _AppShellState extends ConsumerState<AppShell> {
   /// Timestamp of the last back press on the Home tab, for the
   /// double-press-to-exit guard.
   DateTime? _lastBackPress;
-  static const _screens = [
-    HomeScreen(),
-    WalletsScreen(),
-    CalendarScreen(),
-    StatsScreen(),
-    BudgetsScreen(),
-    SettingsScreen(),
+  static const _screens = <Widget>[
+    _KeepAliveTab(child: HomeScreen()),
+    _KeepAliveTab(child: WalletsScreen()),
+    _KeepAliveTab(child: CalendarScreen()),
+    _KeepAliveTab(child: StatsScreen()),
+    _KeepAliveTab(child: BudgetsScreen()),
+    _KeepAliveTab(child: SettingsScreen()),
   ];
 
   late final PageController _pageController;
@@ -120,9 +125,68 @@ class _AppShellState extends ConsumerState<AppShell> {
     );
   }
 
+  void _openQuickAddMenu(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    Haptics.medium();
+    showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      builder: (sheetCtx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                l10n.fabQuickActions,
+                style: Theme.of(sheetCtx).textTheme.titleSmall?.copyWith(
+                  color: sheetCtx.textMuted,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+          ListTile(
+            leading: Icon(Icons.arrow_upward_rounded, color: sheetCtx.expense),
+            title: Text(l10n.txAddExpense),
+            onTap: () {
+              Navigator.pop(sheetCtx);
+              showSnackSheet(
+                context,
+                (_) => const AddTransactionSheet(initialKind: 'expense'),
+              );
+            },
+          ),
+          ListTile(
+            leading: Icon(Icons.arrow_downward_rounded, color: sheetCtx.income),
+            title: Text(l10n.txAddIncome),
+            onTap: () {
+              Navigator.pop(sheetCtx);
+              showSnackSheet(
+                context,
+                (_) => const AddTransactionSheet(initialKind: 'income'),
+              );
+            },
+          ),
+          ListTile(
+            leading: Icon(Icons.swap_horiz_rounded, color: sheetCtx.accent),
+            title: Text(l10n.txTransfer),
+            onTap: () {
+              Navigator.pop(sheetCtx);
+              showSnackSheet(context, (_) => const TransferSheet());
+            },
+          ),
+          const SizedBox(height: 8),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final db = ref.watch(databaseProvider);
     // External tab jumps (quick actions, deep links) animate like taps.
     ref.listen<int>(tabIndexProvider, (_, next) => _goTo(next));
 
@@ -156,66 +220,100 @@ class _AppShellState extends ConsumerState<AppShell> {
       child: Scaffold(
         body: PageView(
           controller: _pageController,
+          physics: const NeverScrollableScrollPhysics(),
           onPageChanged: (i) => ref.read(tabIndexProvider.notifier).go(i),
           children: _screens,
         ),
         // The FAB opens the same modal bottom sheet as the Top up quick
         // action, so the animation and swipe-to-dismiss behave identically
-        // no matter which entry point is used.
-        floatingActionButton: FloatingActionButton(
-          onPressed: () {
-            Haptics.select();
-            showSnackSheet(context, (_) => const AddTransactionSheet());
-          },
-          child: const Icon(Icons.add, size: 28),
+        // no matter which entry point is used; long-press opens Quick Add.
+        floatingActionButton: GestureDetector(
+          onLongPress: () => _openQuickAddMenu(context),
+          child: FloatingActionButton(
+            tooltip: l10n.txAddTransaction,
+            onPressed: () {
+              Haptics.select();
+              showSnackSheet(context, (_) => const AddTransactionSheet());
+            },
+            child: const Icon(Icons.add, size: 28),
+          ),
         ),
         floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
-        bottomNavigationBar: BottomAppBar(
-          shape: const CircularNotchedRectangle(),
-          notchMargin: 8,
-          padding: EdgeInsets.zero,
-          child: Row(
-            children: [
-              _navItem(0, Icons.home_outlined, Icons.home, l10n.shellHome),
-              _navItem(
-                1,
-                Icons.wallet_outlined,
-                Icons.wallet,
-                l10n.shellWallets,
-              ),
-              _navItem(
-                2,
-                Icons.calendar_month_outlined,
-                Icons.calendar_month,
-                l10n.shellCalendar,
-              ),
-              const Spacer(),
-              _navItem(
-                3,
-                Icons.pie_chart_outline,
-                Icons.pie_chart,
-                l10n.shellStats,
-              ),
-              _navItem(
-                4,
-                Icons.savings_outlined,
-                Icons.savings,
-                l10n.shellBudgets,
-              ),
-              _navItem(
-                5,
-                Icons.settings_outlined,
-                Icons.settings,
-                l10n.shellSettings,
-              ),
-            ],
+        bottomNavigationBar: StreamBuilder(
+          stream: db.watchSyncState(),
+          builder: (context, _) => StreamBuilder(
+            stream: db.watchSyncConflicts(),
+            builder: (context, conflictsSnap) => StreamBuilder(
+              stream: db.watchDeadLetters(),
+              builder: (context, deadSnap) {
+                final hasSyncError =
+                    SupabaseAuthService.isSignedIn &&
+                    AppPrefs.syncFailureMode != null;
+                final hasAttention =
+                    (conflictsSnap.data?.isNotEmpty ?? false) ||
+                    (deadSnap.data?.isNotEmpty ?? false);
+                final Color? settingsBadgeColor = hasSyncError
+                    ? context.expense
+                    : hasAttention
+                    ? context.warning
+                    : null;
+                return BottomAppBar(
+                  shape: const CircularNotchedRectangle(),
+                  notchMargin: 8,
+                  padding: EdgeInsets.zero,
+                  child: Row(
+                    children: [
+                      _navItem(0, Icons.home_outlined, Icons.home, l10n.shellHome),
+                      _navItem(
+                        1,
+                        Icons.wallet_outlined,
+                        Icons.wallet,
+                        l10n.shellWallets,
+                      ),
+                      _navItem(
+                        2,
+                        Icons.calendar_month_outlined,
+                        Icons.calendar_month,
+                        l10n.shellCalendar,
+                      ),
+                      const Spacer(),
+                      _navItem(
+                        3,
+                        Icons.pie_chart_outline,
+                        Icons.pie_chart,
+                        l10n.shellStats,
+                      ),
+                      _navItem(
+                        4,
+                        Icons.savings_outlined,
+                        Icons.savings,
+                        l10n.shellBudgets,
+                      ),
+                      _navItem(
+                        5,
+                        Icons.settings_outlined,
+                        Icons.settings,
+                        l10n.shellSettings,
+                        badgeColor: settingsBadgeColor,
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
           ),
         ),
       ),
     );
   }
 
-  Widget _navItem(int index, IconData icon, IconData activeIcon, String label) {
+  Widget _navItem(
+    int index,
+    IconData icon,
+    IconData activeIcon,
+    String label, {
+    Color? badgeColor,
+  }) {
     // 1 when this tab is the current page, fading to 0 one page away.
     final t = (1 - (_page - index).abs()).clamp(0.0, 1.0);
     final scheme = Theme.of(context).colorScheme;
@@ -228,7 +326,11 @@ class _AppShellState extends ConsumerState<AppShell> {
       child: InkWell(
         onTap: () {
           Haptics.select();
-          ref.read(tabIndexProvider.notifier).go(index);
+          if (ref.read(tabIndexProvider) == index) {
+            ref.read(tabReselectProvider.notifier).trigger(index);
+          } else {
+            ref.read(tabIndexProvider.notifier).go(index);
+          }
         },
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 10),
@@ -241,6 +343,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                   width: 24,
                   height: 24,
                   child: Stack(
+                    clipBehavior: Clip.none,
                     children: [
                       Opacity(
                         opacity: 1 - t,
@@ -250,6 +353,19 @@ class _AppShellState extends ConsumerState<AppShell> {
                         opacity: t,
                         child: Icon(activeIcon, color: color, size: 24),
                       ),
+                      if (badgeColor != null)
+                        Positioned(
+                          right: -2,
+                          top: -2,
+                          child: Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color: badgeColor,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -257,6 +373,9 @@ class _AppShellState extends ConsumerState<AppShell> {
               const SizedBox(height: 2),
               Text(
                 label,
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 11,
                   color: color,
@@ -268,5 +387,26 @@ class _AppShellState extends ConsumerState<AppShell> {
         ),
       ),
     );
+  }
+}
+
+class _KeepAliveTab extends StatefulWidget {
+  const _KeepAliveTab({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_KeepAliveTab> createState() => _KeepAliveTabState();
+}
+
+class _KeepAliveTabState extends State<_KeepAliveTab>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
   }
 }

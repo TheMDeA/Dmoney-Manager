@@ -125,7 +125,7 @@ class _GoalDetailScreenState extends ConsumerState<GoalDetailScreen> {
               _amountColumn(
                   l10n.goalSaved, m(goal.saved), context.textMuted),
               _amountColumn(l10n.goalRemain, m(remain),
-                  remain < 0 ? AppColors.expense : context.textMuted),
+                  remain < 0 ? context.income : context.textMuted),
             ],
           ),
           const SizedBox(height: 8),
@@ -146,12 +146,22 @@ class _GoalDetailScreenState extends ConsumerState<GoalDetailScreen> {
                     ),
                   ),
                   Center(
-                    child: Text(
-                      formatPercent(ratio * 100, 2),
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: context.textPrimary,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: context.surface.withValues(alpha: 0.88),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        formatPercent(ratio * 100, 2),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: context.textPrimary,
+                        ),
                       ),
                     ),
                   ),
@@ -339,14 +349,14 @@ class _GoalDetailScreenState extends ConsumerState<GoalDetailScreen> {
     final l10n = AppLocalizations.of(context)!;
     final isDeposit = d.amount >= 0;
     final timeFmt = DateFormat('HH.mm');
+    final txColor = isDeposit ? context.income : context.expense;
     return Dismissible(
       key: ValueKey(d.id),
       direction: DismissDirection.endToStart,
       background: Container(
         alignment: Alignment.centerRight,
         padding: const EdgeInsets.only(right: 20),
-        child:
-            const Icon(Icons.delete_outline, color: AppColors.expense),
+        child: Icon(Icons.delete_outline, color: context.expense),
       ),
       confirmDismiss: (_) async {
         final confirmed = await showDialog<bool>(
@@ -367,7 +377,7 @@ class _GoalDetailScreenState extends ConsumerState<GoalDetailScreen> {
                     Navigator.pop(context, true);
                   },
                   style: FilledButton.styleFrom(
-                      backgroundColor: AppColors.expense),
+                      backgroundColor: AppColors.lightExpense),
                   child: Text(l10n.commonDelete),
                 ),
               ],
@@ -387,12 +397,12 @@ class _GoalDetailScreenState extends ConsumerState<GoalDetailScreen> {
               width: 46,
               height: 46,
               decoration: BoxDecoration(
-                color: AppColors.income.withValues(alpha: 0.16),
+                color: txColor.withValues(alpha: 0.16),
                 borderRadius: BorderRadius.circular(23),
               ),
               child: Icon(
                 isDeposit ? Icons.savings_outlined : Icons.atm_outlined,
-                color: isDeposit ? AppColors.income : AppColors.expense,
+                color: txColor,
                 size: 22,
               ),
             ),
@@ -412,9 +422,8 @@ class _GoalDetailScreenState extends ConsumerState<GoalDetailScreen> {
                 Text(
                   formatSignedMoney(d.amount, isIncome: isDeposit),
                   style: AppTextStyles.amount(size: 15).copyWith(
-                      color: isDeposit
-                          ? AppColors.income
-                          : AppColors.expense),
+                    color: txColor,
+                  ),
                 ),
                 Text(
                   timeFmt.format(d.date),

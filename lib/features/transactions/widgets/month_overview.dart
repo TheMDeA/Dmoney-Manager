@@ -42,7 +42,7 @@ class MonthOverview extends ConsumerWidget {
             l10n.txIncome,
             Text(hidden ? maskMoneyText(formatMoney(income)) : formatMoney(income),
                 style: AppTextStyles.amount(size: 15)
-                    .copyWith(color: AppColors.income)),
+                    .copyWith(color: context.income)),
           ),
           const SizedBox(height: 6),
           _row(
@@ -50,7 +50,7 @@ class MonthOverview extends ConsumerWidget {
             l10n.txExpense,
             Text('-${hidden ? maskMoneyText(formatMoney(expense)) : formatMoney(expense)}',
                 style: AppTextStyles.amount(size: 15)
-                    .copyWith(color: AppColors.expense)),
+                    .copyWith(color: context.expense)),
           ),
           const SizedBox(height: 6),
           _row(

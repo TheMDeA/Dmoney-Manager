@@ -144,7 +144,7 @@ abstract final class AppTheme {
         onSurfaceVariant: AppColors.lightMuted,
         surfaceContainerHighest: AppColors.lightRaised,
         outline: AppColors.lightHairline,
-        error: AppColors.expense,
+        error: AppColors.lightExpense,
       ),
       textTheme: _tabular(base.textTheme.apply(fontFamily: _interFamily)),
       appBarTheme: AppBarTheme(

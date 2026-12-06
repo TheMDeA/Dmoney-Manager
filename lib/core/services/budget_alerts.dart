@@ -16,7 +16,8 @@ Future<void> checkBudgetAlerts(WidgetRef ref) async {
   final mk = monthKey(now);
   final monthStart = DateTime(now.year, now.month);
 
-  final budgets = await db.watchBudgets(mk).first;
+  final budgets =
+      await (db.select(db.budgets)..where((b) => b.month.equals(mk))).get();
   if (budgets.isEmpty) return;
   final txs = await db.getTransactionsInRange(monthStart, now);
   final cats = {

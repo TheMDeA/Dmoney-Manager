@@ -3420,4 +3420,35 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get syncSettingsPhotosMobileTitle =>
       'Upload receipt photos on mobile data';
+
+  @override
+  String get txSaveAndAdd => 'Save & add';
+
+  @override
+  String txPayFullOwed(Object amount) {
+    return 'Pay full ($amount)';
+  }
+
+  @override
+  String searchResultCount(Object count) {
+    return '$count results';
+  }
+
+  @override
+  String get syncConflictsCurrent => 'Current';
+
+  @override
+  String get syncConflictsOverwrittenLabel => 'Overwritten';
+
+  @override
+  String get syncConflictsDeleted => 'Deleted on another device';
+
+  @override
+  String get syncConflictsDismissed => 'Conflict dismissed';
+
+  @override
+  String get syncStatusAttention => 'Sync needs attention';
+
+  @override
+  String get fabQuickActions => 'Quick add';
 }

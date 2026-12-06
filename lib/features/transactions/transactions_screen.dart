@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:dmoney_manager/core/widgets/form_sheet.dart';
 import 'package:dmoney_manager/l10n/app_localizations.dart';
 import '../../core/services/paylater_reminder_sync.dart';
+import '../../core/services/sync_refresh.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/widgets/app_page_route.dart';
@@ -13,6 +14,7 @@ import '../../core/widgets/skeleton.dart';
 import '../../core/utils/cash_basis.dart';
 import '../../core/utils/haptics.dart';
 import '../../core/theme/app_colors.dart';
+import '../accounts/active_account_banner.dart';
 import '../categories/select_category_screen.dart';
 import 'add_transaction_sheet.dart';
 import '../../data/database/app_database.dart';
@@ -58,11 +60,17 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
 
   void _shift(int delta) => setState(() {
     _month = DateTime(_month.year, _month.month + delta);
+    _selected.clear();
   });
 
   Future<void> _pickMonth() async {
     final picked = await showMonthYearPicker(context, _month);
-    if (picked != null) setState(() => _month = picked);
+    if (picked != null && picked != _month) {
+      setState(() {
+        _month = picked;
+        _selected.clear();
+      });
+    }
   }
 
   void _setView(String view) {
@@ -98,6 +106,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
     final l10n = AppLocalizations.of(context)!;
     final db = ref.read(databaseProvider);
     final targets = _targets;
+    if (targets.isEmpty) return;
     final deletable = <TransactionWithDetails>[];
     var skippedPlans = 0;
     for (final d in targets) {
@@ -120,7 +129,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            skippedPlans == skipped
+            skippedPlans > 0 && skippedPlans == skipped
                 ? l10n.txPlanPurchaseHasPayments
                 : l10n.txDebtDeleteHere,
           ),
@@ -372,6 +381,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                 }
                 return Column(
                   children: [
+                    const ActiveAccountBanner(),
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
                       child: Center(
@@ -394,27 +404,37 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                       child: !snap.hasData
                           ? const SkeletonTransactionList()
                           : items.isEmpty
-                          ? EmptyState(
-                              icon: Icons.receipt_long_outlined,
-                              title: l10n.txNoTransactions,
-                              message: all
-                                  ? l10n.txNothingYet
-                                  : l10n.txNothingThisMonth,
-                              actionLabel: l10n.txAddTransaction,
-                              onAction: () => showSnackSheet(
-                                context,
-                                (_) => const AddTransactionSheet(),
+                          ? CoinRefreshIndicator(
+                              onRefresh: () =>
+                                  runPullToRefreshSync(context, ref),
+                              child: LayoutBuilder(
+                                builder: (context, constraints) =>
+                                    SingleChildScrollView(
+                                      physics:
+                                          const AlwaysScrollableScrollPhysics(),
+                                      child: ConstrainedBox(
+                                        constraints: BoxConstraints(
+                                          minHeight: constraints.maxHeight,
+                                        ),
+                                        child: EmptyState(
+                                          icon: Icons.receipt_long_outlined,
+                                          title: l10n.txNoTransactions,
+                                          message: all
+                                              ? l10n.txNothingYet
+                                              : l10n.txNothingThisMonth,
+                                          actionLabel: l10n.txAddTransaction,
+                                          onAction: () => showSnackSheet(
+                                            context,
+                                            (_) => const AddTransactionSheet(),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
                               ),
                             )
                           : CoinRefreshIndicator(
-                              onRefresh: () async {
-                                Haptics.light();
-                                // Local-first data: the streams are already live.
-                                // The gesture still gets its satisfying snap.
-                                await Future.delayed(
-                                  const Duration(milliseconds: 450),
-                                );
-                              },
+                              onRefresh: () =>
+                                  runPullToRefreshSync(context, ref),
                               child: all
                                   ? DateScrubber(
                                       controller: _scrollController,

@@ -122,7 +122,9 @@ class _DebtDetailScreenState extends ConsumerState<DebtDetailScreen> {
                 radius: 24,
                 backgroundColor: color,
                 child: Text(
-                  debt.person.characters.first.toUpperCase(),
+                  debt.person.isEmpty
+                      ? '?'
+                      : debt.person.characters.first.toUpperCase(),
                   style: TextStyle(
                       color: onAccent(color),
                       fontWeight: FontWeight.w700,
@@ -159,7 +161,7 @@ class _DebtDetailScreenState extends ConsumerState<DebtDetailScreen> {
               _amountColumn(receivable ? l10n.debtReceived : l10n.debtPaid,
                   m(received), context.textMuted),
               _amountColumn(l10n.debtLeftLabel, m(left),
-                  left < 0 ? AppColors.expense : context.textMuted),
+                  left < 0 ? context.expense : context.textMuted),
             ],
           ),
           const SizedBox(height: 8),
@@ -177,19 +179,29 @@ class _DebtDetailScreenState extends ConsumerState<DebtDetailScreen> {
                     builder: (context, v, _) => FractionallySizedBox(
                       widthFactor: v,
                       child: Container(
-                        color: debt.isPaid
-                            ? AppColors.income
-                            : AppColors.expense,
+                        color: (debt.isPaid || receivable)
+                            ? context.income
+                            : context.expense,
                       ),
                     ),
                   ),
                   Center(
-                    child: Text(
-                      formatPercent(ratio * 100, 2),
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: context.textPrimary,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: context.surface.withValues(alpha: 0.88),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        formatPercent(ratio * 100, 2),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: context.textPrimary,
+                        ),
                       ),
                     ),
                   ),

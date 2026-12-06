@@ -10,6 +10,7 @@ import '../../core/services/sync_photos.dart';
 import '../../core/services/sync_remote.dart';
 import '../../core/services/update_service.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_motion.dart';
 import '../../core/widgets/ambient_glow.dart';
 import '../../core/widgets/screen_header.dart';
 import '../../core/theme/app_accents.dart';
@@ -37,6 +38,7 @@ class SettingsScreen extends ConsumerStatefulWidget {
 }
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
+  final _scrollController = ScrollController();
   String _version = '';
   bool _checking = false;
 
@@ -48,25 +50,32 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     });
   }
 
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
   Future<void> _pickLanguage(BuildContext context, String? current) async {
     final l10n = AppLocalizations.of(context)!;
-    final picked = await showDialog<String?>(
+    const systemSentinel = '__system__';
+    final picked = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(l10n.languageTitle),
         contentPadding: const EdgeInsets.symmetric(vertical: 8),
-        content: RadioGroup<String?>(
-          groupValue: current,
+        content: RadioGroup<String>(
+          groupValue: current ?? systemSentinel,
           onChanged: (v) => Navigator.of(context).pop(v),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              for (final (value, label) in <(String?, String)>[
-                (null, l10n.languageSystem),
+              for (final (value, label) in <(String, String)>[
+                (systemSentinel, l10n.languageSystem),
                 ('en', l10n.languageEnglish),
                 ('id', l10n.languageIndonesian),
               ])
-                RadioListTile<String?>(
+                RadioListTile<String>(
                   value: value,
                   title: Text(label),
                 ),
@@ -75,8 +84,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ),
       ),
     );
-    if (picked != current && context.mounted) {
-      await ref.read(appLocaleProvider.notifier).setLanguage(picked);
+    if (picked == null || !context.mounted) return;
+    final next = picked == systemSentinel ? null : picked;
+    if (next != current) {
+      await ref.read(appLocaleProvider.notifier).setLanguage(next);
     }
   }
 
@@ -108,6 +119,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<({int tab, int seq})>(tabReselectProvider, (_, next) {
+      if (next.tab == 5 && _scrollController.hasClients) {
+        _scrollController.animateTo(
+          0,
+          duration: AppMotion.normal,
+          curve: AppMotion.enter,
+        );
+      }
+    });
     final lockEnabled = ref.watch(lockEnabledProvider);
     final themeMode = ref.watch(themeModeProvider);
     final hapticsEnabled = ref.watch(hapticsEnabledProvider);
@@ -122,6 +142,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ScreenHeader(title: l10n.settingsTitle, tabIndex: 5),
             Expanded(
               child: ListView(
+                controller: _scrollController,
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
                 children: [
                   Card(
@@ -131,13 +152,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         height: 48,
                         decoration: BoxDecoration(
                           gradient: LinearGradient(
-                            colors: [context.accent, AppColors.violet],
+                            colors: [
+                              context.accent,
+                              Theme.of(context).brightness == Brightness.dark
+                                  ? AppColors.violet
+                                  : lightPrimary(AppColors.violet),
+                            ],
                             begin: Alignment.topLeft,
                             end: Alignment.bottomRight,
                           ),
                           borderRadius: BorderRadius.circular(24),
                         ),
-                        child: const Icon(Icons.person, color: Colors.black),
+                        child: Icon(
+                          Icons.person,
+                          color: onAccent(context.accent),
+                        ),
                       ),
                       title: Text(
                         ref.watch(displayNameProvider),
@@ -494,15 +523,45 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   /// tile here shows the signed-in account (or "Not signed in").
   Widget _syncSettingsTile(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    final email = SupabaseAuthService.currentUserEmail;
-    return _tile(
-      context,
-      icon: Icons.sync_outlined,
-      title: l10n.syncSettingsTitle,
-      subtitle: email ?? l10n.syncSettingsNotSignedIn,
-      onTap: () => Navigator.of(context).push(
-        AppPageRoute(builder: (_) => const SyncSettingsScreen()),
-      ),
+    final db = ref.watch(databaseProvider);
+    return StreamBuilder(
+      stream: db.watchSyncState(),
+      builder: (context, _) {
+        final email = SupabaseAuthService.currentUserEmail;
+        final hasSyncError =
+            SupabaseAuthService.isSignedIn && AppPrefs.syncFailureMode != null;
+        return _tile(
+          context,
+          icon: Icons.sync_outlined,
+          title: l10n.syncSettingsTitle,
+          subtitle: hasSyncError
+              ? l10n.syncStatusAttention
+              : (email ?? l10n.syncSettingsNotSignedIn),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (hasSyncError) ...[
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: context.expense,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ],
+              const Icon(Icons.chevron_right),
+            ],
+          ),
+          onTap: () async {
+            await Navigator.of(context).push(
+              AppPageRoute(builder: (_) => const SyncSettingsScreen()),
+            );
+            if (mounted) setState(() {});
+          },
+        );
+      },
     );
   }
 
@@ -520,6 +579,33 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           subtitle: count > 0
               ? l10n.syncConflictsToReview(count)
               : l10n.syncConflictsSubtitle,
+          trailing: count > 0
+              ? Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: context.warning.withValues(alpha: 0.18),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        '$count',
+                        style: TextStyle(
+                          color: context.warning,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    const Icon(Icons.chevron_right),
+                  ],
+                )
+              : null,
           onTap: () => Navigator.of(context).push(
             AppPageRoute(builder: (_) => const SyncConflictsScreen()),
           ),
@@ -585,6 +671,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     required String title,
     required String subtitle,
     required VoidCallback onTap,
+    Widget? trailing,
   }) {
     return ListTile(
       leading: Icon(icon),
@@ -593,7 +680,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         subtitle,
         style: TextStyle(color: context.textMuted, fontSize: 12),
       ),
-      trailing: const Icon(Icons.chevron_right),
+      trailing: trailing ?? const Icon(Icons.chevron_right),
       onTap: onTap,
     );
   }

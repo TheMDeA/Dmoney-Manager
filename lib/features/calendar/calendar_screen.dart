@@ -21,6 +21,7 @@ import '../../core/widgets/amount_text.dart';
 import '../../core/widgets/count_up_money.dart';
 import '../../data/database/app_database.dart';
 import '../../state/providers.dart';
+import '../accounts/active_account_banner.dart';
 import '../transactions/widgets/transaction_tile.dart';
 
 /// Per-day cash-basis totals for one calendar cell.
@@ -65,6 +66,9 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<({int tab, int seq})>(tabReselectProvider, (_, next) {
+      if (next.tab == 2) _goToToday();
+    });
     final l10n = AppLocalizations.of(context)!;
     final db = ref.watch(databaseProvider);
     final accountId = ref.watch(selectedAccountProvider);
@@ -96,6 +100,10 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
                         onTap: _goToToday,
                       ),
               ),
+            ),
+            const Align(
+              alignment: Alignment.centerLeft,
+              child: ActiveAccountBanner(),
             ),
             Expanded(
               child: StreamBuilder<List<Wallet>>(
@@ -220,7 +228,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
                               },
                               child: KeyedSubtree(
                                 key: ValueKey(_month),
-                                child: _grid(gridStart, totals, todayKey),
+                                child: _grid(gridStart, totals, todayKey, hidden),
                               ),
                             ),
                           ),
@@ -274,7 +282,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
               style: AppTextStyles.amount(
                 size: 15,
                 weight: FontWeight.w700,
-              ).copyWith(color: AppColors.income),
+              ).copyWith(color: context.income),
             ),
           ),
           cell(
@@ -286,7 +294,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
               style: AppTextStyles.amount(
                 size: 15,
                 weight: FontWeight.w700,
-              ).copyWith(color: AppColors.expense),
+              ).copyWith(color: context.expense),
             ),
           ),
           cell(
@@ -300,8 +308,8 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
                     color: total == 0
                         ? context.textMuted
                         : total > 0
-                        ? AppColors.income
-                        : AppColors.expense,
+                        ? context.income
+                        : context.expense,
                   ),
             ),
           ),
@@ -323,7 +331,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
-                    color: i == 0 ? AppColors.expense : context.textMuted,
+                    color: i == 0 ? context.expense : context.textMuted,
                   ),
                 ),
               ),
@@ -339,25 +347,44 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
     DateTime gridStart,
     Map<DateTime, _DayTotal> totals,
     DateTime todayKey,
+    bool hidden,
   ) {
-    return GridView.builder(
-      padding: const EdgeInsets.fromLTRB(8, 0, 8, 24),
-      physics: const NeverScrollableScrollPhysics(),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 7,
-        childAspectRatio: 0.62,
-      ),
-      itemCount: 42,
-      itemBuilder: (_, i) {
-        final day = gridStart.add(Duration(days: i));
-        final key = DateTime(day.year, day.month, day.day);
-        final total = totals[key];
-        return _dayCell(day, total, key == todayKey);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final cellW =
+            ((constraints.maxWidth - 16) / 7).clamp(1.0, double.infinity);
+        final fitCellH = (constraints.maxHeight - 8) / 6;
+        final scale = MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 1.5);
+        final minCellH = 68.0 * scale;
+        final scrollable = fitCellH < minCellH;
+        final cellH = scrollable ? minCellH : fitCellH;
+        return GridView.builder(
+          padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+          physics: scrollable
+              ? const ClampingScrollPhysics()
+              : const NeverScrollableScrollPhysics(),
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 7,
+            childAspectRatio: cellW / cellH,
+          ),
+          itemCount: 42,
+          itemBuilder: (_, i) {
+            final day = gridStart.add(Duration(days: i));
+            final key = DateTime(day.year, day.month, day.day);
+            final total = totals[key];
+            return _dayCell(day, total, key == todayKey, hidden);
+          },
+        );
       },
     );
   }
 
-  Widget _dayCell(DateTime day, _DayTotal? total, bool isToday) {
+  Widget _dayCell(
+    DateTime day,
+    _DayTotal? total,
+    bool isToday,
+    bool hidden,
+  ) {
     final inMonth = day.month == _month.month;
     final isSunday = day.weekday == DateTime.sunday;
     final income = total?.income ?? 0;
@@ -379,7 +406,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
             border: Border.all(color: context.hairline, width: 0.5),
             color: isToday ? context.accent.withValues(alpha: 0.12) : null,
           ),
-          padding: const EdgeInsets.all(4),
+          padding: const EdgeInsets.all(3),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -391,34 +418,45 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
                   color: isToday
                       ? context.accent
                       : isSunday
-                      ? AppColors.expense
+                      ? context.expense
                       : context.textPrimary,
                 ),
               ),
               const SizedBox(height: 2),
               if (income > 0)
                 Text(
-                  formatAmountInput(income),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 10, color: AppColors.income),
-                ),
-              if (expense > 0)
-                Text(
-                  '-${formatAmountInput(expense)}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 10, color: AppColors.expense),
-                ),
-              if (hasData)
-                Text(
-                  net >= 0
-                      ? formatAmountInput(net)
-                      : '-${formatAmountInput(-net)}',
+                  hidden ? '•••' : formatAmountInput(income),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 10,
+                    height: 1.15,
+                    color: context.income,
+                  ),
+                ),
+              if (expense > 0)
+                Text(
+                  hidden ? '-•••' : '-${formatAmountInput(expense)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10,
+                    height: 1.15,
+                    color: context.expense,
+                  ),
+                ),
+              if (hasData)
+                Text(
+                  hidden
+                      ? '•••'
+                      : net >= 0
+                          ? formatAmountInput(net)
+                          : '-${formatAmountInput(-net)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10,
+                    height: 1.15,
                     color: muted,
                     fontWeight: FontWeight.w600,
                   ),

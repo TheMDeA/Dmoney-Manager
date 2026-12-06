@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../../data/database/app_database.dart';
 import 'sync_apply.dart';
+import 'sync_serialiser.dart';
 
 /// Restores and dismisses conflict-keeper entries (P3, idea #1).
 /// The screen in Settings uses this; it needs only the database —
@@ -11,6 +12,19 @@ class SyncConflictService {
   SyncConflictService(this.db);
 
   final AppDatabase db;
+
+  /// Loads the currently active local row (serialised identically to sync) for
+  /// side-by-side comparison against the overwritten payload, or `null` when
+  /// the record has since been deleted.
+  Future<Map<String, dynamic>?> loadCurrentRow(SyncConflict conflict) async {
+    final maps = await SyncReferenceMaps.load(db);
+    final outcome = await SyncSerialiser(
+      db: db,
+      maps: maps,
+      ownerId: '',
+    ).serialise(conflict.targetTable, conflict.syncId);
+    return outcome.rowGone ? null : outcome.payload;
+  }
 
   /// Restores the kept (losing) version of [conflict] as a new
   /// local edit: the kept payload is re-applied through the
@@ -59,4 +73,12 @@ class SyncConflictService {
 
   /// Drops one conflict-keeper entry without restoring it.
   Future<void> dismissConflict(int id) => db.deleteSyncConflict(id);
+
+  /// Re-inserts a dismissed conflict entry (used by Snackbar Undo).
+  Future<void> reinsertConflict(SyncConflict c) => db.recordSyncConflict(
+    targetTable: c.targetTable,
+    syncId: c.syncId,
+    losingJson: c.losingJson,
+    winningDevice: c.winningDevice,
+  );
 }

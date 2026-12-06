@@ -1886,6 +1886,22 @@ class AppDatabase extends _$AppDatabase {
   Stream<List<Category>> watchSubcategories(int parentId) =>
       (select(categories)..where((c) => c.parentId.equals(parentId))).watch();
 
+  /// Top-level category ids of [kind] ordered by use count then recency.
+  Stream<List<int>> watchFrequentCategoryIds(String kind) {
+    return customSelect(
+      '''
+      SELECT COALESCE(c.parent_id, c.id) AS top_id
+      FROM transactions t
+      INNER JOIN categories c ON c.id = t.category_id
+      WHERE t.kind = ?
+      GROUP BY top_id
+      ORDER BY COUNT(*) DESC, MAX(t.date) DESC
+      ''',
+      variables: [Variable.withString(kind)],
+      readsFrom: {transactions, categories},
+    ).watch().map((rows) => [for (final r in rows) r.read<int>('top_id')]);
+  }
+
   Stream<List<TransactionWithDetails>> watchTransactions({
     int? limit,
     int? accountId,
@@ -2491,6 +2507,92 @@ class AppDatabase extends _$AppDatabase {
         await adjustWalletBalance(fromWalletId, -fee);
       }
       return id;
+    });
+  }
+
+  /// Updates an existing transfer (source/dest wallets, amount, note,
+  /// date, and optional fee row), keeping balances and sync outbox exact.
+  Future<void> updateTransfer({
+    required int id,
+    required int fromWalletId,
+    required int toWalletId,
+    required int amount,
+    required String note,
+    required DateTime date,
+    int fee = 0,
+  }) {
+    return transaction(() async {
+      final old = await (select(
+        transactions,
+      )..where((e) => e.id.equals(id))).getSingleOrNull();
+      if (old == null || old.kind != 'transfer') return;
+      final now = DateTime.now();
+      await _reverseBalanceEffect(old);
+      await (update(transactions)..where((e) => e.id.equals(id))).write(
+        TransactionsCompanion(
+          walletId: Value(fromWalletId),
+          toWalletId: Value(toWalletId),
+          amount: Value(amount),
+          note: Value(note),
+          date: Value(date),
+          updatedAt: Value(now),
+        ),
+      );
+      await _enqueueOutbox('transactions', old.syncId, 'update');
+      await adjustWalletBalance(fromWalletId, -amount);
+      await adjustWalletBalance(toWalletId, amount);
+
+      final existingFees = await transferFeeRows(id);
+      if (fee <= 0) {
+        for (final f in existingFees) {
+          await adjustWalletBalance(f.walletId, f.amount);
+          await _deletePhotosForTransaction(f.id);
+          await (delete(transactions)..where((e) => e.id.equals(f.id))).go();
+          await _enqueueOutbox('transactions', f.syncId, 'delete');
+        }
+      } else if (existingFees.isNotEmpty) {
+        final primary = existingFees.first;
+        await adjustWalletBalance(primary.walletId, primary.amount);
+        await (update(transactions)..where((e) => e.id.equals(primary.id)))
+            .write(
+              TransactionsCompanion(
+                walletId: Value(fromWalletId),
+                amount: Value(fee),
+                date: Value(date),
+                updatedAt: Value(now),
+              ),
+            );
+        await _enqueueOutbox('transactions', primary.syncId, 'update');
+        await adjustWalletBalance(fromWalletId, -fee);
+        for (final extra in existingFees.skip(1)) {
+          await adjustWalletBalance(extra.walletId, extra.amount);
+          await _deletePhotosForTransaction(extra.id);
+          await (delete(transactions)..where((e) => e.id.equals(extra.id)))
+              .go();
+          await _enqueueOutbox('transactions', extra.syncId, 'delete');
+        }
+      } else {
+        final feeSyncId = _newSyncId();
+        await into(transactions).insert(
+          TransactionsCompanion.insert(
+            walletId: fromWalletId,
+            categoryId: await feeCategoryId,
+            kind: 'expense',
+            amount: fee,
+            note: const Value('Transfer fee'),
+            date: date,
+            transferId: Value(id),
+            syncId: Value(feeSyncId),
+            updatedAt: Value(now),
+          ),
+        );
+        await _enqueueOutbox('transactions', feeSyncId, 'insert');
+        await adjustWalletBalance(fromWalletId, -fee);
+      }
+
+      if (old.planId != null) {
+        await _resyncPlanPaidCount(old.planId!);
+      }
     });
   }
 

@@ -154,7 +154,7 @@ class BalanceCard extends ConsumerWidget {
     required bool isIncome,
     required VoidCallback onTap,
   }) {
-    final color = isIncome ? AppColors.income : AppColors.expense;
+    final color = isIncome ? context.income : context.expense;
     return InkWell(
       onTap: () {
         Haptics.select();

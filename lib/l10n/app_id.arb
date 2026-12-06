@@ -949,5 +949,14 @@
   "onboardRestoreOnlineSyncEmpty": "Tidak ada data tersinkronisasi untuk akun Google ini.",
   "onboardRestoreOnlineSyncSigningIn": "Masuk dengan Google…",
   "syncSettingsPhotosMobileSubtitle": "Mati: unggah foto struk hanya lewat Wi-Fi",
-  "syncSettingsPhotosMobileTitle": "Unggah foto struk lewat data seluler"
+  "syncSettingsPhotosMobileTitle": "Unggah foto struk lewat data seluler",
+  "txSaveAndAdd": "Simpan & tambah",
+  "txPayFullOwed": "Bayar lunas ({amount})",
+  "searchResultCount": "{count} hasil",
+  "syncConflictsCurrent": "Saat ini",
+  "syncConflictsOverwrittenLabel": "Ditindih",
+  "syncConflictsDeleted": "Dihapus di perangkat lain",
+  "syncConflictsDismissed": "Konflik diabaikan",
+  "syncStatusAttention": "Sinkronisasi perlu perhatian",
+  "fabQuickActions": "Tambah cepat"
 }

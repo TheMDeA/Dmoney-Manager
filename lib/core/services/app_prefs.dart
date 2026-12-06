@@ -102,6 +102,38 @@ class AppPrefs {
       ? _p.remove('selectedAccountId')
       : _p.setInt('selectedAccountId', v);
 
+  /// Last wallet used when creating a transaction on this device.
+  static int? get lastWalletId => _p.getInt('lastWalletId');
+  static Future<void> setLastWalletId(int? id) => id == null
+      ? _p.remove('lastWalletId')
+      : _p.setInt('lastWalletId', id);
+
+  /// Persistent recent search queries (capped at 8, case-insensitive deduped).
+  static List<String> get recentSearches =>
+      _p.getStringList('recentSearches') ?? const [];
+
+  static Future<void> addRecentSearch(String query) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return;
+    final lower = trimmed.toLowerCase();
+    final updated = <String>[
+      trimmed,
+      for (final existing in recentSearches)
+        if (existing.toLowerCase() != lower) existing,
+    ].take(8).toList();
+    await _p.setStringList('recentSearches', updated);
+  }
+
+  static Future<void> removeRecentSearch(String query) async {
+    final updated = [
+      for (final existing in recentSearches)
+        if (existing != query) existing,
+    ];
+    await _p.setStringList('recentSearches', updated);
+  }
+
+  static Future<void> clearRecentSearches() => _p.remove('recentSearches');
+
   // --------------------------------- sync ---------------------------------
   /// Local account ids included in Supabase sync (idea #3, P2 push
   /// side). Null means "all accounts" — the default, so behaviour is

@@ -113,6 +113,8 @@ class FormSheet extends StatelessWidget {
     required this.children,
     required this.actionLabel,
     required this.onAction,
+    this.secondaryActionLabel,
+    this.onSecondaryAction,
     this.actionEnabled = true,
     this.busy = false,
   });
@@ -122,19 +124,26 @@ class FormSheet extends StatelessWidget {
   final List<Widget> children;
   final String actionLabel;
   final VoidCallback? onAction;
+  final String? secondaryActionLabel;
+  final VoidCallback? onSecondaryAction;
   final bool actionEnabled;
   final bool busy;
 
   @override
   Widget build(BuildContext context) {
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-    // Never cover the whole screen: cap the sheet at three-quarters
-    // of the display height.
-    final maxHeight = MediaQuery.of(context).size.height * 0.75;
-    return ConstrainedBox(
-      constraints: BoxConstraints(maxHeight: maxHeight),
-      child: Padding(
-        padding: EdgeInsets.only(bottom: bottomInset),
+    final media = MediaQuery.of(context);
+    final bottomInset = media.viewInsets.bottom;
+    final maxFull = media.size.height * 0.75;
+    // Never cover the whole screen: cap at 75% of display height, and when
+    // the keyboard is open give the sheet all remaining room above it
+    // instead of subtracting viewInsets from inside the 75% cap.
+    final available =
+        (media.size.height - bottomInset - media.padding.top - 16)
+            .clamp(200.0, maxFull);
+    return Padding(
+      padding: EdgeInsets.only(bottom: bottomInset),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: available),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -189,29 +198,59 @@ class FormSheet extends StatelessWidget {
               top: false,
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-                child: FilledButton(
-                  onPressed: (actionEnabled && !busy) ? onAction : null,
-                  style: FilledButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    backgroundColor: context.accent,
-                    foregroundColor: onAccent(context.accent),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                  ),
-                  child: busy
-                      ? SizedBox(
-                          height: 20,
-                          width: 20,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: onAccent(context.accent),
+                child: Row(
+                  children: [
+                    if (secondaryActionLabel != null &&
+                        onSecondaryAction != null) ...[
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed:
+                              (actionEnabled && !busy) ? onSecondaryAction : null,
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(vertical: 16),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                            ),
                           ),
-                        )
-                      : Text(
-                          actionLabel,
-                          style: const TextStyle(fontWeight: FontWeight.w700),
+                          child: Text(
+                            secondaryActionLabel!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
                         ),
+                      ),
+                      const SizedBox(width: 10),
+                    ],
+                    Expanded(
+                      child: FilledButton(
+                        onPressed: (actionEnabled && !busy) ? onAction : null,
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          backgroundColor: context.accent,
+                          foregroundColor: onAccent(context.accent),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                        ),
+                        child: busy
+                            ? SizedBox(
+                                height: 20,
+                                width: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: onAccent(context.accent),
+                                ),
+                              )
+                            : Text(
+                                actionLabel,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -412,16 +451,25 @@ class FormAmountEntry extends StatelessWidget {
     super.key,
     required this.controller,
     this.autofocus = false,
+    this.focusNode,
+    this.textInputAction,
+    this.onSubmitted,
   });
 
   final TextEditingController controller;
   final bool autofocus;
+  final FocusNode? focusNode;
+  final TextInputAction? textInputAction;
+  final ValueChanged<String>? onSubmitted;
 
   @override
   Widget build(BuildContext context) {
     return AmountField(
       controller: controller,
       autofocus: autofocus,
+      focusNode: focusNode,
+      textInputAction: textInputAction,
+      onSubmitted: onSubmitted,
       style: AppTextStyles.displayBalance.copyWith(fontSize: 36),
     );
   }

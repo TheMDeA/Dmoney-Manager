@@ -1089,5 +1089,24 @@
   "onboardRestoreOnlineSyncEmpty": "No synced data found for this Google account.",
   "onboardRestoreOnlineSyncSigningIn": "Signing in with Google…",
   "syncSettingsPhotosMobileSubtitle": "Off: upload receipt photos on Wi-Fi only",
-  "syncSettingsPhotosMobileTitle": "Upload receipt photos on mobile data"
+  "syncSettingsPhotosMobileTitle": "Upload receipt photos on mobile data",
+  "txSaveAndAdd": "Save & add",
+  "txPayFullOwed": "Pay full ({amount})",
+  "@txPayFullOwed": {
+    "placeholders": {
+      "amount": {}
+    }
+  },
+  "searchResultCount": "{count} results",
+  "@searchResultCount": {
+    "placeholders": {
+      "count": {}
+    }
+  },
+  "syncConflictsCurrent": "Current",
+  "syncConflictsOverwrittenLabel": "Overwritten",
+  "syncConflictsDeleted": "Deleted on another device",
+  "syncConflictsDismissed": "Conflict dismissed",
+  "syncStatusAttention": "Sync needs attention",
+  "fabQuickActions": "Quick add"
 }

@@ -1,27 +1,29 @@
 import 'package:flutter/material.dart';
-import '../../core/widgets/entrance.dart';
-import '../../core/widgets/sliding_segmented.dart';
 import '../../core/services/receipt_ocr.dart';
-import '../../core/widgets/app_page_route.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:image_picker/image_picker.dart';
-
-import '../../core/theme/app_colors.dart';
-import '../../core/widgets/ambient_glow.dart';
+import '../../core/services/sync_refresh.dart';
 import '../../core/theme/app_accents.dart';
+import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_motion.dart';
 import '../../core/theme/app_text_styles.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/haptics.dart';
+import '../../core/widgets/ambient_glow.dart';
+import '../../core/widgets/app_page_route.dart';
+import '../../core/widgets/coin_refresh_indicator.dart';
+import '../../core/widgets/entrance.dart';
+import '../../core/widgets/form_sheet.dart';
 import '../../core/widgets/section_header.dart';
+import '../../core/widgets/sliding_segmented.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
+
 import '../../data/database/app_database.dart';
 import '../../l10n/app_localizations.dart';
 import '../../state/providers.dart';
 import '../accounts/account_switcher_sheet.dart';
 import '../debts/add_debt_sheet.dart';
 import '../search/search_screen.dart';
-import '../settings/settings_screen.dart';
 import '../transactions/add_transaction_sheet.dart';
-import '../../core/widgets/form_sheet.dart';
 import '../transactions/transfer_sheet.dart';
 import '../transactions/transactions_screen.dart';
 import '../transactions/widgets/transaction_tile.dart';
@@ -38,6 +40,14 @@ class HomeScreen extends ConsumerStatefulWidget {
 }
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
+  final _scrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
@@ -48,86 +58,103 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     // every menu, not just Home (see [balanceHiddenProvider]).
     final balanceHidden = ref.watch(balanceHiddenProvider);
 
+    ref.listen<({int tab, int seq})>(tabReselectProvider, (_, next) {
+      if (next.tab == 0 && _scrollController.hasClients) {
+        _scrollController.animateTo(
+          0,
+          duration: AppMotion.normal,
+          curve: AppMotion.enter,
+        );
+      }
+    });
+
     return Scaffold(
       body: AmbientGlow(
         child: SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _header(context, l10n),
-                const SizedBox(height: 12),
-                BalanceCard(
-                  balanceHidden: balanceHidden,
-                  onToggleHidden: () {
-                    Haptics.light();
-                    ref.read(balanceHiddenProvider.notifier).toggle();
-                  },
-                ),
-                const SizedBox(height: 12),
-                _rangeSwitcher(context, range, l10n),
-                const SizedBox(height: 16),
-                QuickActions(
-                  onTransfer: () =>
-                      showSnackSheet(context, (_) => const TransferSheet()),
-                  onTopUp: () => showSnackSheet(
-                    context,
-                    (_) => const AddTransactionSheet(initialKind: 'income'),
+          child: CoinRefreshIndicator(
+            onRefresh: () => runPullToRefreshSync(context, ref),
+            child: SingleChildScrollView(
+              controller: _scrollController,
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _header(context, l10n),
+                  const SizedBox(height: 12),
+                  BalanceCard(
+                    balanceHidden: balanceHidden,
+                    onToggleHidden: () {
+                      Haptics.light();
+                      ref.read(balanceHiddenProvider.notifier).toggle();
+                    },
                   ),
-                  onScan: () => _scanReceipt(l10n),
-                  onDebt: () => showModalBottomSheet(
-                    context: context,
-                    isScrollControlled: true,
-                    useSafeArea: true,
-                    builder: (_) => const AddDebtSheet(),
+                  const SizedBox(height: 12),
+                  _rangeSwitcher(context, range, l10n),
+                  const SizedBox(height: 16),
+                  QuickActions(
+                    onTransfer: () =>
+                        showSnackSheet(context, (_) => const TransferSheet()),
+                    onTopUp: () => showSnackSheet(
+                      context,
+                      (_) => const AddTransactionSheet(initialKind: 'income'),
+                    ),
+                    onScan: () => _scanReceipt(l10n),
+                    onDebt: () =>
+                        showFormSheet(context, (_) => const AddDebtSheet()),
                   ),
-                ),
-                const SizedBox(height: 16),
-                const GoalSpotlightCard(),
-                const AiInsightCard(),
-                SectionHeader(
-                  title: l10n.homeRecentTransactions,
-                  action: TextButton(
-                    onPressed: () {
-                      Haptics.select();
-                      Navigator.of(context).push(
-                        AppPageRoute(
-                          builder: (_) => const TransactionsScreen(),
-                        ),
+                  const SizedBox(height: 16),
+                  const GoalSpotlightCard(),
+                  const AiInsightCard(),
+                  SectionHeader(
+                    title: l10n.homeRecentTransactions,
+                    action: TextButton(
+                      onPressed: () {
+                        Haptics.select();
+                        Navigator.of(context).push(
+                          AppPageRoute(
+                            builder: (_) => const TransactionsScreen(),
+                          ),
+                        );
+                      },
+                      child: Text(l10n.homeViewAll),
+                    ),
+                  ),
+                  StreamBuilder<List<TransactionWithDetails>>(
+                    stream: db.watchTransactions(
+                      limit: 8,
+                      accountId: accountId,
+                    ),
+                    builder: (context, snap) {
+                      final items =
+                          snap.data ?? const <TransactionWithDetails>[];
+                      if (items.isEmpty) {
+                        return Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Center(
+                            child: Text(l10n.homeNoTransactionsYet),
+                          ),
+                        );
+                      }
+                      return Column(
+                        children: [
+                          for (var i = 0; i < items.length; i++)
+                            Entrance(
+                              key: ValueKey(items[i].transaction.id),
+                              delay: Duration(
+                                milliseconds: (i * 60).clamp(0, 300),
+                              ),
+                              child: TransactionTile(
+                                details: items[i],
+                                showDate: true,
+                              ),
+                            ),
+                        ],
                       );
                     },
-                    child: Text(l10n.homeViewAll),
                   ),
-                ),
-                StreamBuilder<List<TransactionWithDetails>>(
-                  stream: db.watchTransactions(limit: 8, accountId: accountId),
-                  builder: (context, snap) {
-                    final items = snap.data ?? const <TransactionWithDetails>[];
-                    if (items.isEmpty) {
-                      return Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Center(child: Text(l10n.homeNoTransactionsYet)),
-                      );
-                    }
-                    return Column(
-                      children: [
-                        for (var i = 0; i < items.length; i++)
-                          Entrance(
-                            key: ValueKey(items[i].transaction.id),
-                            delay: Duration(
-                              milliseconds: (i * 60).clamp(0, 300),
-                            ),
-                            child: TransactionTile(
-                              details: items[i],
-                              showDate: true,
-                            ),
-                          ),
-                      ],
-                    );
-                  },
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -249,101 +276,133 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final db = ref.watch(databaseProvider);
     return Row(
       children: [
-        StreamBuilder<List<Account>>(
-          stream: db.watchAccounts(),
-          builder: (context, snap) {
-            final accounts = snap.data ?? const <Account>[];
-            final selected = _accountById(accounts, selectedAccountId);
-            final ringColor = selected == null
-                ? null
-                : colorFromHex(selected.colorHex);
-            return GestureDetector(
-              onTap: () {
-                Haptics.select();
-                showAccountSwitcherSheet(context);
-              },
-              child: Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [context.accent, AppColors.violet],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  borderRadius: BorderRadius.circular(24),
-                  border: ringColor == null
-                      ? null
-                      : Border.all(color: ringColor, width: 3),
-                ),
-                child: const Icon(Icons.person, color: Colors.black),
-              ),
-            );
-          },
-        ),
-        const SizedBox(width: 12),
         Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                _greeting(l10n),
-                style: Theme.of(
-                  context,
-                ).textTheme.bodySmall?.copyWith(color: context.textMuted),
-              ),
-              Row(
-                children: [
-                  Flexible(
-                    child: Text(
-                      ref.watch(displayNameProvider),
-                      style: AppTextStyles.displaySection.copyWith(
-                        fontSize: 18,
+          child: StreamBuilder<List<Account>>(
+            stream: db.watchAccounts(),
+            builder: (context, snap) {
+              final accounts = snap.data ?? const <Account>[];
+              final selected = _accountById(accounts, selectedAccountId);
+              final ringColor = selected == null
+                  ? null
+                  : colorFromHex(selected.colorHex);
+              final isDark = Theme.of(context).brightness == Brightness.dark;
+              final pillColor = selected == null
+                  ? context.raised
+                  : colorFromHex(selected.colorHex).withValues(alpha: 0.18);
+              final pillBorder = selected == null
+                  ? context.hairline
+                  : colorFromHex(selected.colorHex).withValues(alpha: 0.5);
+              final pillText = selected == null
+                  ? context.textMuted
+                  : (isDark
+                        ? colorFromHex(selected.colorHex)
+                        : context.textPrimary);
+              return GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () {
+                  Haptics.select();
+                  showAccountSwitcherSheet(context);
+                },
+                child: Row(
+                  children: [
+                    Container(
+                      width: 48,
+                      height: 48,
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: [
+                            context.accent,
+                            isDark
+                                ? AppColors.violet
+                                : lightPrimary(AppColors.violet),
+                          ],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
+                        borderRadius: BorderRadius.circular(24),
+                        border: ringColor == null
+                            ? null
+                            : Border.all(color: ringColor, width: 3),
+                      ),
+                      child: Icon(
+                        Icons.person,
+                        color: onAccent(context.accent),
                       ),
                     ),
-                  ),
-                  if (selectedAccountId != null)
-                    StreamBuilder<List<Account>>(
-                      stream: db.watchAccounts(),
-                      builder: (context, snap) {
-                        final accounts = snap.data ?? const <Account>[];
-                        final selected = _accountById(
-                          accounts,
-                          selectedAccountId,
-                        );
-                        if (selected == null) {
-                          return const SizedBox.shrink();
-                        }
-                        final color = colorFromHex(selected.colorHex);
-                        return Padding(
-                          padding: const EdgeInsets.only(left: 8),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: color.withValues(alpha: 0.18),
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(
-                                color: color.withValues(alpha: 0.5),
-                              ),
-                            ),
-                            child: Text(
-                              selected.name,
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: color,
-                              ),
-                            ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _greeting(l10n),
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodySmall
+                                ?.copyWith(color: context.textMuted),
                           ),
-                        );
-                      },
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  ref.watch(displayNameProvider),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: AppTextStyles.displaySection.copyWith(
+                                    fontSize: 18,
+                                  ),
+                                ),
+                              ),
+                              if (selected != null || accounts.length > 1)
+                                Padding(
+                                  padding: const EdgeInsets.only(left: 8),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 3,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: pillColor,
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(color: pillBorder),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        ConstrainedBox(
+                                          constraints: const BoxConstraints(
+                                            maxWidth: 110,
+                                          ),
+                                          child: Text(
+                                            selected?.name ?? l10n.accountAll,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w700,
+                                              color: pillText,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 2),
+                                        Icon(
+                                          Icons.keyboard_arrow_down,
+                                          size: 14,
+                                          color: pillText,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
-                ],
-              ),
-            ],
+                  ],
+                ),
+              );
+            },
           ),
         ),
         IconButton(
@@ -361,9 +420,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             if (ref.read(lockEnabledProvider)) {
               ref.read(lockedProvider.notifier).lock();
             } else {
-              Navigator.of(
-                context,
-              ).push(AppPageRoute(builder: (_) => const SettingsScreen()));
+              ref.read(tabIndexProvider.notifier).go(5);
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text(l10n.homeEnablePasswordLock)),
               );

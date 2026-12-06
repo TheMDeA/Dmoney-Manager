@@ -24,6 +24,7 @@ import '../../core/widgets/sliding_segmented.dart';
 import '../../data/database/app_database.dart';
 import '../../state/providers.dart';
 import '../categories/category_picker_section.dart';
+import 'transfer_sheet.dart';
 
 /// Bottom sheet for fast expense/income recording — the app's core loop.
 /// Also used for editing: pass [existing] to prefill and update instead of
@@ -78,6 +79,7 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
   final _amountCtrl = TextEditingController();
   final _descCtrl = TextEditingController();
   final _memoCtrl = TextEditingController();
+  final _amountFocus = FocusNode();
   final _descFocus = FocusNode();
   // Snackbars go through the ambient messenger: this sheet is always
   // presented inside a SheetScaffold (via showSnackSheet), whose
@@ -114,6 +116,7 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
       _customTenor ? (int.tryParse(_customTenorCtrl.text.trim()) ?? 0) : _tenor;
   bool _saving = false;
   bool _success = false;
+  Completer<void>? _successGate;
   String? _descError;
   String? _tenorError;
   String? _amountError;
@@ -147,6 +150,11 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
         _date.day == now.day;
   }
 
+  void _completeSuccess() {
+    final gate = _successGate;
+    if (gate != null && !gate.isCompleted) gate.complete();
+  }
+
   @override
   void initState() {
     super.initState();
@@ -163,7 +171,7 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
       _time = TimeOfDay.fromDateTime(e.transaction.date);
     } else {
       _kind = widget.initialKind;
-      _walletId = widget.initialWalletId;
+      _walletId = widget.initialWalletId ?? AppPrefs.lastWalletId;
       // Receipt OCR prefill (best-effort — the user reviews everything).
       if (widget.initialAmount != null) {
         _amountCtrl.text = formatAmountInput(widget.initialAmount!);
@@ -203,6 +211,7 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
 
   @override
   void dispose() {
+    _completeSuccess();
     _suggestTimer?.cancel();
     _descCtrl.removeListener(_onDescChanged);
     _amountCtrl.removeListener(_onAmountChanged);
@@ -211,6 +220,7 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
     _customTenorCtrl.dispose();
     _descCtrl.dispose();
     _memoCtrl.dispose();
+    _amountFocus.dispose();
     _descFocus.dispose();
     super.dispose();
   }
@@ -267,7 +277,7 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
     return Container(
       margin: const EdgeInsets.only(top: 8),
       decoration: BoxDecoration(
-        color: AppColors.bgRaised,
+        color: context.raised,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.5)),
       ),
@@ -359,6 +369,31 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final db = ref.watch(databaseProvider);
+    final segmented = SlidingSegmented<String>(
+      values: const ['expense', 'income', 'transfer'],
+      labels: [l10n.txExpense, l10n.txIncome, l10n.txTransfer],
+      selected: _kind,
+      onChanged: (v) {
+        setState(() {
+          _kind = v;
+          if (v != 'transfer') {
+            _categoryId = null;
+            _suggestedId = null;
+          }
+        });
+        if (v != 'transfer') _runSuggestion();
+      },
+    );
+    if (!_editing && _kind == 'transfer') {
+      return TransferSheet(
+        initialFromWalletId: _walletId,
+        initialDate: _date,
+        topSlot: Padding(
+          padding: const EdgeInsets.only(bottom: 16),
+          child: segmented,
+        ),
+      );
+    }
     return Stack(
       children: [
         FormSheet(
@@ -366,39 +401,74 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
               ? l10n.txEditRecord
               : (_kind == 'income' ? l10n.txAddIncome : l10n.txAddExpense),
           actionLabel: _editing ? l10n.commonSaveChanges : l10n.commonSave,
-          onAction: _save,
+          onAction: () => _save(),
+          secondaryActionLabel: _editing ? null : l10n.txSaveAndAdd,
+          onSecondaryAction: _editing ? null : () => _save(addAnother: true),
           busy: _saving,
           children: [
-            SlidingSegmented<String>(
-              values: const ['expense', 'income'],
-              labels: [l10n.txExpense, l10n.txIncome],
-              selected: _kind,
-              onChanged: (v) {
-                setState(() {
-                  _kind = v;
-                  _categoryId = null;
-                  _suggestedId = null;
-                });
-                // The description didn't change, but the kind did: re-suggest.
-                _runSuggestion();
-              },
-            ),
+            _editing
+                ? SlidingSegmented<String>(
+                    values: const ['expense', 'income'],
+                    labels: [l10n.txExpense, l10n.txIncome],
+                    selected: _kind,
+                    onChanged: (v) {
+                      setState(() {
+                        _kind = v;
+                        _categoryId = null;
+                        _suggestedId = null;
+                      });
+                      _runSuggestion();
+                    },
+                  )
+                : segmented,
             const SizedBox(height: 16),
-            _templateRow(context, db, l10n),
-            const SizedBox(height: 16),
+            if (!_editing) _templateRow(context, db, l10n),
             Shaker(
               controller: _amountShake,
-              child: FormAmountEntry(controller: _amountCtrl),
+              child: FormAmountEntry(
+                controller: _amountCtrl,
+                autofocus: !_editing &&
+                    widget.initialAmount == null &&
+                    !widget.ocrFilled,
+                focusNode: _amountFocus,
+                textInputAction: TextInputAction.next,
+                onSubmitted: (_) => _descFocus.requestFocus(),
+              ),
             ),
             _fieldError(_amountError),
+            if (widget.ocrFilled && widget.ocrCandidates.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(
+                l10n.txNotRightAmount,
+                style: TextStyle(color: context.textMuted, fontSize: 12),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final c in widget.ocrCandidates.take(4))
+                    ActionChip(
+                      label: Text(formatMoney(c)),
+                      onPressed: () {
+                        Haptics.select();
+                        setState(() {
+                          _amountCtrl.text = formatAmountInput(c);
+                        });
+                      },
+                    ),
+                ],
+              ),
+            ],
             const SizedBox(height: 16),
-            FormSectionLabel(l10n.txDescription),
+            FormSectionLabel(l10n.txDescriptionOptional),
             const SizedBox(height: 8),
             Shaker(
               controller: _descShake,
               child: TextField(
                 controller: _descCtrl,
                 focusNode: _descFocus,
+                textInputAction: TextInputAction.done,
                 textCapitalization: TextCapitalization.sentences,
                 decoration: InputDecoration(
                   hintText: l10n.txDescriptionHint,
@@ -507,11 +577,17 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
                     placeholder: l10n.txPickDate,
                     onTap: () async {
                       Haptics.select();
+                      final now = DateTime.now();
+                      final minDate = DateTime(2020);
+                      final firstDate = _date.isBefore(minDate)
+                          ? _date
+                          : minDate;
+                      final lastDate = _date.isAfter(now) ? _date : now;
                       final picked = await showDatePicker(
                         context: context,
                         initialDate: _date,
-                        firstDate: DateTime(2020),
-                        lastDate: DateTime.now(),
+                        firstDate: firstDate,
+                        lastDate: lastDate,
                       );
                       if (picked != null) setState(() => _date = picked);
                     },
@@ -547,12 +623,12 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
             ),
             if (!_editing) ...[
               const SizedBox(height: 16),
-              _receiptSection(l10n),
+              _receiptSection(db, l10n),
             ],
             const SizedBox(height: 8),
           ],
         ),
-        if (_success) const _SuccessOverlay(),
+        if (_success) _SuccessOverlay(onTap: _completeSuccess),
       ],
     );
   }
@@ -560,16 +636,32 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
   /// Receipt photo attachment: camera/gallery picker, thumbnail preview
   /// (tap for full-screen), and remove. The file is copied into the
   /// receipts folder on save via [AppDatabase.addPhoto].
-  Widget _receiptSection(AppLocalizations l10n) {
+  Widget _receiptSection(AppDatabase db, AppLocalizations l10n) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         FormSectionLabel(l10n.txReceipt),
         if (_photoPath == null)
-          OutlinedButton.icon(
-            onPressed: _pickPhoto,
-            icon: const Icon(Icons.receipt_long_outlined, size: 18),
-            label: Text(l10n.txAttachReceipt),
+          Row(
+            children: [
+              OutlinedButton.icon(
+                onPressed: _pickPhoto,
+                icon: const Icon(Icons.receipt_long_outlined, size: 18),
+                label: Text(l10n.txAttachReceipt),
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: TextButton.icon(
+                  onPressed: () => _saveTemplate(db),
+                  icon: const Icon(Icons.bookmark_add_outlined, size: 18),
+                  label: Text(
+                    l10n.txSaveCurrent,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+            ],
           )
         else
           Row(
@@ -622,30 +714,6 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
               ),
             ],
           ),
-        if (widget.ocrFilled && widget.ocrCandidates.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          Text(
-            l10n.txNotRightAmount,
-            style: TextStyle(color: context.textMuted, fontSize: 12),
-          ),
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final c in widget.ocrCandidates.take(4))
-                ActionChip(
-                  label: Text(formatMoney(c)),
-                  onPressed: () {
-                    Haptics.select();
-                    setState(() {
-                      _amountCtrl.text = formatAmountInput(c);
-                    });
-                  },
-                ),
-            ],
-          ),
-        ],
         if (widget.ocrFilled && widget.ocrRawText != null) ...[
           const SizedBox(height: 8),
           _OcrRawTextExpander(rawText: widget.ocrRawText!),
@@ -749,35 +817,39 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
       stream: db.watchTransactionTemplates(),
       builder: (context, snap) {
         final templates = snap.data ?? const <TransactionTemplate>[];
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            FormSectionLabel(l10n.txTemplates),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (final t in templates)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: GestureDetector(
-                        onLongPress: () => _confirmDeleteTemplate(db, t),
-                        child: ChoiceChip(
-                          label: Text(t.name),
-                          selected: false,
-                          onSelected: (_) => _applyTemplate(db, t),
+        if (templates.isEmpty) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              FormSectionLabel(l10n.txTemplates),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final t in templates)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: GestureDetector(
+                          onLongPress: () => _confirmDeleteTemplate(db, t),
+                          child: ChoiceChip(
+                            label: Text(t.name),
+                            selected: false,
+                            onSelected: (_) => _applyTemplate(db, t),
+                          ),
                         ),
                       ),
+                    ActionChip(
+                      avatar: const Icon(Icons.add, size: 18),
+                      label: Text(l10n.txSaveCurrent),
+                      onPressed: () => _saveTemplate(db),
                     ),
-                  ActionChip(
-                    avatar: const Icon(Icons.add, size: 18),
-                    label: Text(l10n.txSaveCurrent),
-                    onPressed: () => _saveTemplate(db),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         );
       },
     );
@@ -969,28 +1041,24 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
     }
   }
 
-  Future<void> _save() async {
+  Future<void> _save({bool addAnother = false}) async {
     final l10n = AppLocalizations.of(context)!;
     final amount = parseAmountInput(_amountCtrl.text);
     final desc = _descCtrl.text.trim();
     final memo = _memoCtrl.text.trim();
-    // Inline per-field errors, like the description field's red text —
-    // no snackbar needed.
-    final descError = desc.isEmpty ? l10n.txDescribeTransaction : null;
+    // Description is optional — only amount, category and wallet are required.
     final amountError = amount <= 0 ? l10n.txEnterAmount : null;
     final categoryError = _categoryId == null ? l10n.txSelectCategory : null;
     final walletError = _walletId == null ? l10n.txSelectWallet : null;
     setState(() {
-      _descError = descError;
+      _descError = null;
       _amountError = amountError;
       _categoryError = categoryError;
       _walletError = walletError;
     });
-    if (descError != null ||
-        amountError != null ||
+    if (amountError != null ||
         categoryError != null ||
         walletError != null) {
-      if (descError != null) _descShake.shake();
       if (amountError != null) _amountShake.shake();
       if (categoryError != null) _categoryShake.shake();
       if (walletError != null) _walletShake.shake();
@@ -1263,6 +1331,9 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
       // past this point entirely.
       if (!_editing) {
         ref.read(lastTransactionDateProvider.notifier).set(_date);
+        if (_walletId != null) {
+          unawaited(AppPrefs.setLastWalletId(_walletId!));
+        }
       }
       await checkBudgetAlerts(ref);
     } finally {
@@ -1275,10 +1346,14 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
       if (_editing) {
         final e = widget.existing!.transaction;
         if (e.note != newNote || e.categoryId != _categoryId) {
-          unawaited(suggester.unlearn(note: e.note, categoryId: e.categoryId));
-          unawaited(suggester.learn(note: newNote, categoryId: _categoryId!));
+          if (e.note.isNotEmpty) {
+            unawaited(suggester.unlearn(note: e.note, categoryId: e.categoryId));
+          }
+          if (newNote.isNotEmpty) {
+            unawaited(suggester.learn(note: newNote, categoryId: _categoryId!));
+          }
         }
-      } else {
+      } else if (newNote.isNotEmpty) {
         unawaited(suggester.learn(note: newNote, categoryId: _categoryId!));
       }
     }
@@ -1289,87 +1364,121 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
       await syncPaylaterReminder(db, widget.existing!.transaction.walletId);
     }
     if (!mounted) return;
-    // Brief success state (checkmark + scale animation), then close.
+    final messenger = ScaffoldMessenger.of(context);
+    final savedText = _editing
+        ? l10n.txRecordUpdated
+        // gen-l10n orders params alphabetically: amount, kind.
+        : l10n.txSavedAmount(
+            formatMoney(amount),
+            _kind == 'income' ? l10n.txIncome : l10n.txExpense,
+          );
+    // Brief success state (checkmark + scale animation), skippable on tap.
     Haptics.medium();
+    final gate = Completer<void>();
+    _successGate = gate;
     setState(() => _success = true);
-    await Future.delayed(const Duration(milliseconds: 750));
+    final timer = Timer(const Duration(milliseconds: 400), _completeSuccess);
+    await gate.future;
+    timer.cancel();
+    _successGate = null;
     if (!mounted) return;
+    if (addAnother && !_editing) {
+      _suggestedId = null;
+      _descSuggestions = const [];
+      _lastQuoteAmount = -1;
+      _amountError = null;
+      _descError = null;
+      _categoryError = null;
+      _walletError = null;
+      _tenorError = null;
+      _amountCtrl.clear();
+      _descCtrl.clear();
+      _memoCtrl.clear();
+      _customTenorCtrl.clear();
+      setState(() {
+        _success = false;
+        _photoPath = null;
+        _categoryId = null;
+        _tenor = 1;
+        _customTenor = false;
+        _time = TimeOfDay.now();
+      });
+      messenger.showSnackBar(SnackBar(content: Text(savedText)));
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _amountFocus.requestFocus();
+      });
+      return;
+    }
     Navigator.of(context).pop();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          _editing
-              ? l10n.txRecordUpdated
-              // gen-l10n orders params alphabetically: amount, kind.
-              : l10n.txSavedAmount(
-                  formatMoney(amount),
-                  _kind == 'income' ? l10n.txIncome : l10n.txExpense,
-                ),
-        ),
-      ),
-    );
+    messenger.showSnackBar(SnackBar(content: Text(savedText)));
   }
 }
 
 /// Brief success state: lime checkmark with a springy scale-in plus an
 /// expanding ripple ring, shown inside the sheet before it closes.
 class _SuccessOverlay extends StatelessWidget {
-  const _SuccessOverlay();
+  const _SuccessOverlay({this.onTap});
+
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     return Positioned.fill(
-      child: Container(
-        color: Theme.of(
-          context,
-        ).scaffoldBackgroundColor.withValues(alpha: 0.85),
-        alignment: Alignment.center,
-        child: Stack(
+      child: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: Container(
+          color: Theme.of(
+            context,
+          ).scaffoldBackgroundColor.withValues(alpha: 0.85),
           alignment: Alignment.center,
-          children: [
-            // Ripple ring: expands and fades once.
-            TweenAnimationBuilder<double>(
-              tween: Tween(begin: 0.5, end: 1.6),
-              duration: AppMotion.slow,
-              curve: Curves.easeOut,
-              builder: (context, scale, child) => Transform.scale(
-                scale: scale,
-                child: Opacity(opacity: (1.6 - scale) / 1.1, child: child),
-              ),
-              child: Container(
-                width: 88,
-                height: 88,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: context.accent.withValues(alpha: 0.6),
-                    width: 3,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              // Ripple ring: expands and fades once.
+              TweenAnimationBuilder<double>(
+                tween: Tween(begin: 0.5, end: 1.6),
+                duration: AppMotion.slow,
+                curve: Curves.easeOut,
+                builder: (context, scale, child) => Transform.scale(
+                  scale: scale,
+                  child: Opacity(opacity: (1.6 - scale) / 1.1, child: child),
+                ),
+                child: Container(
+                  width: 88,
+                  height: 88,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: context.accent.withValues(alpha: 0.6),
+                      width: 3,
+                    ),
                   ),
                 ),
               ),
-            ),
-            // Checkmark: pops in with an overshoot bounce.
-            TweenAnimationBuilder<double>(
-              tween: Tween(begin: 0.3, end: 1.0),
-              duration: AppMotion.normal,
-              curve: Curves.elasticOut,
-              builder: (context, scale, child) =>
-                  Transform.scale(scale: scale, child: child),
-              child: Container(
-                width: 88,
-                height: 88,
-                decoration: BoxDecoration(
-                  color: context.accent,
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  Icons.check,
-                  color: onAccent(context.accent),
-                  size: 44,
+              // Checkmark: pops in with an overshoot bounce.
+              TweenAnimationBuilder<double>(
+                tween: Tween(begin: 0.3, end: 1.0),
+                duration: AppMotion.normal,
+                curve: Curves.elasticOut,
+                builder: (context, scale, child) =>
+                    Transform.scale(scale: scale, child: child),
+                child: Container(
+                  width: 88,
+                  height: 88,
+                  decoration: BoxDecoration(
+                    color: context.accent,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    Icons.check,
+                    color: onAccent(context.accent),
+                    size: 44,
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

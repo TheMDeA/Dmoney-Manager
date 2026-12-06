@@ -27,7 +27,7 @@ AppAccent accentById(String id) => appAccents.firstWhere(
 
 /// Readable text/icon color on top of [accent].
 Color onAccent(Color accent) =>
-    accent.computeLuminance() > 0.5 ? Colors.black : Colors.white;
+    accent.computeLuminance() > 0.179 ? Colors.black : Colors.white;
 
 /// Light-mode primary derived from [accent]: bright accents are unreadable
 /// as text/icons on white, so pull the lightness down while keeping hue

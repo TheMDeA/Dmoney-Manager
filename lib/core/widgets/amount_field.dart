@@ -21,6 +21,9 @@ class AmountField extends StatelessWidget {
     this.hintText = '0',
     this.autofocus = false,
     this.showCalculator = true,
+    this.focusNode,
+    this.textInputAction,
+    this.onSubmitted,
   });
 
   final TextEditingController controller;
@@ -32,6 +35,9 @@ class AmountField extends StatelessWidget {
   /// an expression makes no sense (there currently is no such place,
   /// the flag exists for future call sites).
   final bool showCalculator;
+  final FocusNode? focusNode;
+  final TextInputAction? textInputAction;
+  final ValueChanged<String>? onSubmitted;
 
   Future<void> _openCalculator(BuildContext context) async {
     final result = await showCalculatorSheet(
@@ -58,8 +64,11 @@ class AmountField extends StatelessWidget {
         Expanded(
           child: TextField(
             controller: controller,
+            focusNode: focusNode,
             autofocus: autofocus,
             keyboardType: TextInputType.number,
+            textInputAction: textInputAction,
+            onSubmitted: onSubmitted,
             inputFormatters: [ThousandsSeparatorInputFormatter()],
             style: textStyle,
             decoration: InputDecoration(

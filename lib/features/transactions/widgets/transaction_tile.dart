@@ -4,6 +4,7 @@ import 'package:flutter_slidable/flutter_slidable.dart';
 import '../../../core/widgets/app_page_route.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/theme/app_accents.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/haptics.dart';
 import '../../../core/theme/app_text_styles.dart';
@@ -84,7 +85,7 @@ class TransactionTile extends ConsumerWidget {
               await editTransaction(context, details);
             },
             backgroundColor: Theme.of(context).colorScheme.primary,
-            foregroundColor: Colors.white,
+            foregroundColor: onAccent(Theme.of(context).colorScheme.primary),
             icon: Icons.edit_outlined,
             label: l10n.commonEdit,
           ),
@@ -100,7 +101,7 @@ class TransactionTile extends ConsumerWidget {
               Haptics.medium();
               await deleteTransactionFlow(context, ref, details);
             },
-            backgroundColor: AppColors.expense,
+            backgroundColor: AppColors.lightExpense,
             foregroundColor: Colors.white,
             icon: Icons.delete_outline,
             label: l10n.commonDelete,

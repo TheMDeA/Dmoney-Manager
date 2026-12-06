@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:dmoney_manager/l10n/app_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -14,13 +16,29 @@ import '../../core/widgets/form_sheet.dart';
 import '../../data/database/app_database.dart';
 import '../../state/providers.dart';
 
-/// Bottom sheet for moving money between two wallets.
+/// Bottom sheet for creating or editing a wallet-to-wallet transfer.
 class TransferSheet extends ConsumerStatefulWidget {
-  const TransferSheet({super.key, this.initialFromWalletId});
+  const TransferSheet({
+    super.key,
+    this.initialFromWalletId,
+    this.existing,
+    this.initialDate,
+    this.topSlot,
+  });
 
   /// Preselects the source wallet (e.g. the wallet card the user tapped
   /// Transfer on).
   final int? initialFromWalletId;
+
+  /// Existing transfer to edit; null opens in create mode.
+  final TransactionWithDetails? existing;
+
+  /// Preselected date when opened from the combined add sheet or calendar.
+  final DateTime? initialDate;
+
+  /// Optional widget rendered at the top of the sheet body (used when
+  /// embedded inside [AddTransactionSheet] to keep the mode switcher visible).
+  final Widget? topSlot;
 
   @override
   ConsumerState<TransferSheet> createState() => _TransferSheetState();
@@ -43,15 +61,67 @@ class _TransferSheetState extends ConsumerState<TransferSheet> {
 
   int? _fromId;
   int? _toId;
+  late DateTime _date;
+  late TimeOfDay _time;
   bool _feeEnabled = false;
   int _swaps = 0; // drives the swap button's rotation animation
   bool _saving = false;
   bool _success = false;
+  Completer<void>? _successGate;
   Offset? _successFrom;
   Offset? _successTo;
   final _stackKey = GlobalKey();
   final _fromKey = GlobalKey();
   final _toKey = GlobalKey();
+
+  bool get _editing => widget.existing != null;
+
+  DateTime get _dateTime => DateTime(
+        _date.year,
+        _date.month,
+        _date.day,
+        _time.hour,
+        _time.minute,
+      );
+
+  bool get _isToday {
+    final now = DateTime.now();
+    return _date.year == now.year &&
+        _date.month == now.month &&
+        _date.day == now.day;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final e = widget.existing?.transaction;
+    if (e != null) {
+      _fromId = e.walletId;
+      _toId = e.toWalletId;
+      _amountCtrl.text = formatAmountInput(e.amount);
+      _noteCtrl.text = e.note;
+      _date = e.date;
+      _time = TimeOfDay.fromDateTime(e.date);
+      WidgetsBinding.instance.addPostFrameCallback((_) => _loadExistingFee(e.id));
+    } else {
+      final initial = widget.initialDate ?? DateTime.now();
+      _date = DateTime(initial.year, initial.month, initial.day);
+      _time = TimeOfDay.now();
+    }
+  }
+
+  Future<void> _loadExistingFee(int transferId) async {
+    final db = ref.read(databaseProvider);
+    final feeRows = await db.transferFeeRows(transferId);
+    if (!mounted || feeRows.isEmpty) return;
+    final totalFee = feeRows.fold<int>(0, (s, r) => s + r.amount);
+    if (totalFee > 0) {
+      setState(() {
+        _feeEnabled = true;
+        _feeCtrl.text = formatAmountInput(totalFee);
+      });
+    }
+  }
 
   /// Center of the widget behind [key], in the sheet Stack's coordinates.
   /// Null when the layout isn't available (the overlay falls back).
@@ -75,8 +145,14 @@ class _TransferSheetState extends ConsumerState<TransferSheet> {
     });
   }
 
+  void _completeSuccess() {
+    final gate = _successGate;
+    if (gate != null && !gate.isCompleted) gate.complete();
+  }
+
   @override
   void dispose() {
+    _completeSuccess();
     _amountCtrl.dispose();
     _feeCtrl.dispose();
     _noteCtrl.dispose();
@@ -92,14 +168,18 @@ class _TransferSheetState extends ConsumerState<TransferSheet> {
       key: _stackKey,
       children: [
         FormSheet(
-          title: l10n.txTransfer,
-          subtitle: l10n.txMoveMoney,
-          actionLabel: l10n.txTransfer,
+          title: _editing ? l10n.txEditRecord : l10n.txTransfer,
+          subtitle: _editing ? null : l10n.txMoveMoney,
+          actionLabel: _editing ? l10n.commonSaveChanges : l10n.txTransfer,
           onAction: _save,
           busy: _saving,
           children: [
+            if (widget.topSlot != null) widget.topSlot!,
             FormSectionLabel(l10n.txAmountLabel),
-            FormAmountEntry(controller: _amountCtrl),
+            FormAmountEntry(
+              controller: _amountCtrl,
+              autofocus: !_editing && widget.topSlot == null,
+            ),
             const SizedBox(height: 16),
             FormSectionLabel(l10n.txWallets),
             StreamBuilder<List<Wallet>>(
@@ -114,7 +194,16 @@ class _TransferSheetState extends ConsumerState<TransferSheet> {
                 if (_toId == _fromId && wallets.length > 1) {
                   _toId = wallets.firstWhere((w) => w.id != _fromId).id;
                 }
+                final fromValid = wallets.any((w) => w.id == _fromId);
+                final toOptions =
+                    wallets.where((w) => w.id != _fromId).toList();
+                final toValid = toOptions.any((w) => w.id == _toId);
+                Wallet? toWallet;
+                for (final w in toOptions) {
+                  if (w.id == _toId) toWallet = w;
+                }
                 return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     // The fields cross-fade with a directional slide when
                     // the wallets swap (From's new value drops in from
@@ -136,7 +225,8 @@ class _TransferSheetState extends ConsumerState<TransferSheet> {
                       ),
                       child: DropdownButtonFormField<int>(
                         key: ValueKey('from-$_fromId'),
-                        initialValue: _fromId,
+                        initialValue: fromValid ? _fromId : null,
+                        isExpanded: true,
                         decoration: InputDecoration(labelText: l10n.txFrom),
                         items: [
                           for (final w in wallets)
@@ -144,6 +234,8 @@ class _TransferSheetState extends ConsumerState<TransferSheet> {
                               value: w.id,
                               child: Text(
                                 '${w.name} (${hidden ? maskMoneyText(formatMoney(w.balance)) : formatMoney(w.balance)})',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                               ),
                             ),
                         ],
@@ -197,20 +289,56 @@ class _TransferSheetState extends ConsumerState<TransferSheet> {
                       ),
                       child: DropdownButtonFormField<int>(
                         key: ValueKey('to-$_toId'),
-                        initialValue: _toId,
+                        initialValue: toValid ? _toId : null,
+                        isExpanded: true,
                         decoration: InputDecoration(labelText: l10n.txTo),
                         items: [
-                          for (final w in wallets.where((w) => w.id != _fromId))
+                          for (final w in toOptions)
                             DropdownMenuItem(
                               value: w.id,
                               child: Text(
                                 '${w.name} (${hidden ? maskMoneyText(formatMoney(w.balance)) : formatMoney(w.balance)})',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                               ),
                             ),
                         ],
                         onChanged: (v) => setState(() => _toId = v),
                       ),
                     ),
+                    if (toWallet != null &&
+                        toWallet.kind == 'paylater' &&
+                        toWallet.balance < 0)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: ActionChip(
+                            avatar: Icon(
+                              Icons.bolt_outlined,
+                              size: 16,
+                              color: context.accent,
+                            ),
+                            label: Text(
+                              l10n.txPayFullOwed(
+                                hidden
+                                    ? maskMoneyText(
+                                        formatMoney(-toWallet.balance),
+                                      )
+                                    : formatMoney(-toWallet.balance),
+                              ),
+                            ),
+                            onPressed: () {
+                              Haptics.select();
+                              setState(() {
+                                _amountCtrl.text = formatAmountInput(
+                                  -toWallet!.balance,
+                                );
+                              });
+                            },
+                          ),
+                        ),
+                      ),
                   ],
                 );
               },
@@ -221,6 +349,68 @@ class _TransferSheetState extends ConsumerState<TransferSheet> {
               decoration: InputDecoration(
                 labelText: l10n.txDescriptionOptional,
               ),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(child: FormSectionLabel(l10n.txDateTime)),
+                if (!_isToday)
+                  TextButton(
+                    onPressed: () {
+                      Haptics.select();
+                      setState(() => _date = DateTime.now());
+                    },
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    child: Text(l10n.commonToday),
+                  ),
+              ],
+            ),
+            Row(
+              children: [
+                Expanded(
+                  child: FormDatePill(
+                    date: _date,
+                    placeholder: l10n.txPickDate,
+                    onTap: () async {
+                      Haptics.select();
+                      final now = DateTime.now();
+                      final minDate = DateTime(2020);
+                      final firstDate = _date.isBefore(minDate)
+                          ? _date
+                          : minDate;
+                      final lastDate = _date.isAfter(now) ? _date : now;
+                      final picked = await showDatePicker(
+                        context: context,
+                        initialDate: _date,
+                        firstDate: firstDate,
+                        lastDate: lastDate,
+                      );
+                      if (picked != null) setState(() => _date = picked);
+                    },
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: FormDatePill(
+                    date: _date,
+                    placeholder: '',
+                    icon: Icons.schedule_outlined,
+                    text:
+                        '${_time.hour.toString().padLeft(2, '0')}.${_time.minute.toString().padLeft(2, '0')}',
+                    onTap: () async {
+                      Haptics.select();
+                      final picked = await showTimePicker(
+                        context: context,
+                        initialTime: _time,
+                      );
+                      if (picked != null) setState(() => _time = picked);
+                    },
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: 16),
             Row(
@@ -247,7 +437,11 @@ class _TransferSheetState extends ConsumerState<TransferSheet> {
           ],
         ),
         if (_success)
-          _TransferSuccessOverlay(from: _successFrom, to: _successTo),
+          _TransferSuccessOverlay(
+            from: _successFrom,
+            to: _successTo,
+            onTap: _completeSuccess,
+          ),
       ],
     );
   }
@@ -272,7 +466,11 @@ class _TransferSheetState extends ConsumerState<TransferSheet> {
     final db = ref.read(databaseProvider);
     final toWallet = await db.getWalletById(_toId!);
     if (toWallet != null && toWallet.kind == 'paylater') {
-      final overpay = paylaterTransferOverpay(toWallet.balance, amount);
+      final prev = widget.existing?.transaction;
+      final effectiveBalance = (prev != null && prev.toWalletId == _toId)
+          ? toWallet.balance - prev.amount
+          : toWallet.balance;
+      final overpay = paylaterTransferOverpay(effectiveBalance, amount);
       if (overpay > 0) {
         if (!mounted) return;
         final proceed = await showDialog<bool>(
@@ -299,15 +497,27 @@ class _TransferSheetState extends ConsumerState<TransferSheet> {
     Haptics.medium();
     setState(() => _saving = true);
     try {
-      await ref
-          .read(databaseProvider)
-          .addTransfer(
-            fromWalletId: _fromId!,
-            toWalletId: _toId!,
-            amount: amount,
-            note: _noteCtrl.text.trim(),
-            fee: fee,
-          );
+      if (_editing) {
+        await db.updateTransfer(
+          id: widget.existing!.transaction.id,
+          fromWalletId: _fromId!,
+          toWalletId: _toId!,
+          amount: amount,
+          note: _noteCtrl.text.trim(),
+          date: _dateTime,
+          fee: fee,
+        );
+      } else {
+        await db.addTransfer(
+          fromWalletId: _fromId!,
+          toWalletId: _toId!,
+          amount: amount,
+          note: _noteCtrl.text.trim(),
+          date: _dateTime,
+          fee: fee,
+        );
+        await AppPrefs.setLastWalletId(_fromId);
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -315,21 +525,36 @@ class _TransferSheetState extends ConsumerState<TransferSheet> {
     // owes — keep its due reminder in sync (no-op for other kinds).
     await syncPaylaterReminder(db, _fromId!);
     await syncPaylaterReminder(db, _toId!);
+    if (_editing) {
+      final prev = widget.existing!.transaction;
+      if (prev.walletId != _fromId) {
+        await syncPaylaterReminder(db, prev.walletId);
+      }
+      if (prev.toWalletId != null && prev.toWalletId != _toId) {
+        await syncPaylaterReminder(db, prev.toWalletId!);
+      }
+    }
     if (!mounted) return;
+    final gate = Completer<void>();
+    _successGate = gate;
     setState(() {
       _successFrom = _centerOf(_fromKey);
       _successTo = _centerOf(_toKey);
       _success = true;
     });
-    await Future.delayed(const Duration(milliseconds: 1050));
+    final timer = Timer(const Duration(milliseconds: 700), _completeSuccess);
+    await gate.future;
+    timer.cancel();
     if (!mounted) return;
     Navigator.of(context).pop();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          fee > 0
-              ? l10n.txTransferredFee(formatMoney(amount), formatMoney(fee))
-              : l10n.txTransferred(formatMoney(amount)),
+          _editing
+              ? l10n.txRecordUpdated
+              : fee > 0
+                  ? l10n.txTransferredFee(formatMoney(amount), formatMoney(fee))
+                  : l10n.txTransferred(formatMoney(amount)),
         ),
       ),
     );
@@ -339,12 +564,17 @@ class _TransferSheetState extends ConsumerState<TransferSheet> {
 /// Success state: a coin flies from the From wallet to the To wallet along
 /// an arc, then a lime checkmark pops with a springy scale-in.
 class _TransferSuccessOverlay extends StatefulWidget {
-  const _TransferSuccessOverlay({required this.from, required this.to});
+  const _TransferSuccessOverlay({
+    required this.from,
+    required this.to,
+    this.onTap,
+  });
 
   /// Flight endpoints in the sheet Stack's coordinates. Null falls back
   /// to sensible defaults inside the overlay.
   final Offset? from;
   final Offset? to;
+  final VoidCallback? onTap;
 
   @override
   State<_TransferSuccessOverlay> createState() =>
@@ -355,19 +585,19 @@ class _TransferSuccessOverlayState extends State<_TransferSuccessOverlay>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1050),
+    duration: const Duration(milliseconds: 700),
   )..forward();
   late final Animation<double> _flight = CurvedAnimation(
     parent: _controller,
-    curve: const Interval(0.0, 0.55, curve: Curves.easeInOut),
+    curve: const Interval(0.0, 0.48, curve: Curves.easeInOut),
   );
   late final Animation<double> _coinFade = CurvedAnimation(
     parent: _controller,
-    curve: const Interval(0.48, 0.62, curve: Curves.easeOut),
+    curve: const Interval(0.42, 0.56, curve: Curves.easeOut),
   );
   late final Animation<double> _checkPop = CurvedAnimation(
     parent: _controller,
-    curve: const Interval(0.55, 1.0, curve: Curves.elasticOut),
+    curve: const Interval(0.45, 1.0, curve: Curves.elasticOut),
   );
 
   @override
@@ -385,56 +615,60 @@ class _TransferSuccessOverlayState extends State<_TransferSuccessOverlay>
   @override
   Widget build(BuildContext context) {
     return Positioned.fill(
-      child: Container(
-        color: Theme.of(
-          context,
-        ).scaffoldBackgroundColor.withValues(alpha: 0.85),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final size = constraints.biggest;
-            final from =
-                widget.from ?? Offset(size.width / 2, size.height * 0.25);
-            final to = widget.to ?? Offset(size.width / 2, size.height * 0.5);
-            return AnimatedBuilder(
-              animation: _controller,
-              builder: (context, _) {
-                final t = _flight.value;
-                // Quadratic bezier arcing above the straight line.
-                final cx = (from.dx + to.dx) / 2;
-                final cy = (from.dy + to.dy) / 2 - 110;
-                final x =
-                    (1 - t) * (1 - t) * from.dx +
-                    2 * (1 - t) * t * cx +
-                    t * t * to.dx;
-                final y =
-                    (1 - t) * (1 - t) * from.dy +
-                    2 * (1 - t) * t * cy +
-                    t * t * to.dy;
-                return Stack(
-                  children: [
-                    Positioned(
-                      left: x - 20,
-                      top: y - 20,
-                      child: Opacity(
-                        opacity: 1 - _coinFade.value,
-                        child: Transform.rotate(
-                          angle: t * 6.2832, // one full spin along the flight
-                          child: _flightCoin(context),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        behavior: HitTestBehavior.opaque,
+        child: Container(
+          color: Theme.of(
+            context,
+          ).scaffoldBackgroundColor.withValues(alpha: 0.85),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final size = constraints.biggest;
+              final from =
+                  widget.from ?? Offset(size.width / 2, size.height * 0.25);
+              final to = widget.to ?? Offset(size.width / 2, size.height * 0.5);
+              return AnimatedBuilder(
+                animation: _controller,
+                builder: (context, _) {
+                  final t = _flight.value;
+                  // Quadratic bezier arcing above the straight line.
+                  final cx = (from.dx + to.dx) / 2;
+                  final cy = (from.dy + to.dy) / 2 - 110;
+                  final x =
+                      (1 - t) * (1 - t) * from.dx +
+                      2 * (1 - t) * t * cx +
+                      t * t * to.dx;
+                  final y =
+                      (1 - t) * (1 - t) * from.dy +
+                      2 * (1 - t) * t * cy +
+                      t * t * to.dy;
+                  return Stack(
+                    children: [
+                      Positioned(
+                        left: x - 20,
+                        top: y - 20,
+                        child: Opacity(
+                          opacity: 1 - _coinFade.value,
+                          child: Transform.rotate(
+                            angle: t * 6.2832, // one full spin along the flight
+                            child: _flightCoin(context),
+                          ),
                         ),
                       ),
-                    ),
-                    if (_checkPop.value > 0)
-                      Center(
-                        child: Transform.scale(
-                          scale: 0.4 + 0.6 * _checkPop.value,
-                          child: _checkBadge(context),
+                      if (_checkPop.value > 0)
+                        Center(
+                          child: Transform.scale(
+                            scale: 0.4 + 0.6 * _checkPop.value,
+                            child: _checkBadge(context),
+                          ),
                         ),
-                      ),
-                  ],
-                );
-              },
-            );
-          },
+                    ],
+                  );
+                },
+              );
+            },
+          ),
         ),
       ),
     );

@@ -39,6 +39,10 @@ class _RParen extends _Token {
   const _RParen();
 }
 
+class _Percent extends _Token {
+  const _Percent();
+}
+
 List<_Token>? _tokenize(String input) {
   final tokens = <_Token>[];
   var i = 0;
@@ -53,6 +57,9 @@ List<_Token>? _tokenize(String input) {
       i++;
     } else if (c == ')') {
       tokens.add(const _RParen());
+      i++;
+    } else if (c == '%') {
+      tokens.add(const _Percent());
       i++;
     } else if (c == '+' || c == '-' || c == '*' || c == '/') {
       tokens.add(_Op(c));
@@ -88,57 +95,70 @@ class _Parser {
   _Token get _peek => tokens[_pos];
 
   double? _parseExpr() {
-    var v = _parseTerm();
-    if (v == null) return null;
+    final first = _parseTerm();
+    if (first == null) return null;
+    var v = first.value;
     while (!_atEnd && _peek is _Op) {
       final op = (_peek as _Op).op;
       if (op != '+' && op != '-') break;
       _pos++;
       final rhs = _parseTerm();
       if (rhs == null) return null;
-      v = op == '+' ? v! + rhs : v! - rhs;
+      final delta = rhs.isPercent ? v * rhs.value : rhs.value;
+      v = op == '+' ? v + delta : v - delta;
     }
     return v;
   }
 
-  double? _parseTerm() {
-    var v = _parseFactor();
-    if (v == null) return null;
+  ({double value, bool isPercent})? _parseTerm() {
+    final first = _parseFactor();
+    if (first == null) return null;
+    var v = first.value;
+    var isPct = first.isPercent;
     while (!_atEnd && _peek is _Op) {
       final op = (_peek as _Op).op;
       if (op != '*' && op != '/') break;
       _pos++;
       final rhs = _parseFactor();
       if (rhs == null) return null;
+      isPct = false;
       if (op == '*') {
-        v = v! * rhs;
+        v = v * rhs.value;
       } else {
-        if (rhs == 0) return null;
-        v = v! / rhs;
+        if (rhs.value == 0) return null;
+        v = v / rhs.value;
       }
     }
-    return v;
+    return (value: v, isPercent: isPct);
   }
 
-  double? _parseFactor() {
+  ({double value, bool isPercent})? _parseFactor() {
     if (_atEnd) return null;
     final t = _peek;
+    double? value;
+    var isPct = false;
     if (t is _Op && t.op == '-') {
       _pos++;
-      final v = _parseFactor();
-      return v == null ? null : -v;
+      final inner = _parseFactor();
+      if (inner == null) return null;
+      return (value: -inner.value, isPercent: inner.isPercent);
     }
     if (t is _Num) {
       _pos++;
-      return t.value;
-    }
-    if (t is _LParen) {
+      value = t.value;
+    } else if (t is _LParen) {
       _pos++;
-      final v = _parseExpr();
-      if (v == null || _atEnd || _peek is! _RParen) return null;
+      value = _parseExpr();
+      if (value == null || _atEnd || _peek is! _RParen) return null;
       _pos++;
-      return v;
+    } else {
+      return null;
     }
-    return null;
+    if (!_atEnd && _peek is _Percent) {
+      _pos++;
+      value = value / 100.0;
+      isPct = true;
+    }
+    return (value: value, isPercent: isPct);
   }
 }

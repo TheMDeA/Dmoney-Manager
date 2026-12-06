@@ -141,17 +141,17 @@ class _BudgetDetailScreenState extends ConsumerState<BudgetDetailScreen> {
     final isCurrentMonth = now.year == year && now.month == month;
     final daysElapsed = isCurrentMonth ? now.day : daysInMonth;
     final daysLeft = isCurrentMonth ? daysInMonth - now.day : 0;
-    final recommended = daysLeft > 0
+    final recommended = (daysLeft > 0 && left > 0)
         ? left / (daysLeft + 1)
         : 0.0; // per day, incl. today
     final average = daysElapsed > 0 ? spent / daysElapsed : 0.0;
 
     final catColor = colorFromHex(cat?.colorHex ?? '#9CA3AF');
     final barColor = ratio >= 1
-        ? AppColors.expense
+        ? context.expense
         : ratio >= 0.8
-        ? AppColors.warning
-        : AppColors.income;
+        ? context.warning
+        : context.income;
 
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
@@ -174,7 +174,7 @@ class _BudgetDetailScreenState extends ConsumerState<BudgetDetailScreen> {
               _amountColumn(
                 l10n.budgetsLeftLabel,
                 m(left),
-                left < 0 ? AppColors.expense : context.textMuted,
+                left < 0 ? context.expense : context.textMuted,
               ),
             ],
           ),
@@ -198,12 +198,22 @@ class _BudgetDetailScreenState extends ConsumerState<BudgetDetailScreen> {
                     ),
                   ),
                   Center(
-                    child: Text(
-                      formatPercent(ratio * 100, 2),
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: context.textPrimary,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: context.surface.withValues(alpha: 0.88),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        formatPercent(ratio * 100, 2),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: context.textPrimary,
+                        ),
                       ),
                     ),
                   ),
@@ -397,7 +407,7 @@ class _BudgetDetailScreenState extends ConsumerState<BudgetDetailScreen> {
                 reservedSize: 52,
                 interval: maxY / 5,
                 getTitlesWidget: (v, _) => Text(
-                  fmt.format(v.toInt()),
+                  hidden ? '•••' : fmt.format(v.toInt()),
                   style: TextStyle(color: context.textMuted, fontSize: 10),
                 ),
               ),
@@ -423,15 +433,15 @@ class _BudgetDetailScreenState extends ConsumerState<BudgetDetailScreen> {
             horizontalLines: [
               HorizontalLine(
                 y: limit.toDouble(),
-                color: AppColors.expense,
+                color: context.expense,
                 strokeWidth: 1.5,
                 dashArray: [6, 4],
                 label: HorizontalLineLabel(
                   show: true,
                   alignment: Alignment.topRight,
                   padding: const EdgeInsets.only(right: 4, bottom: 2),
-                  style: const TextStyle(
-                    color: AppColors.expense,
+                  style: TextStyle(
+                    color: context.expense,
                     fontSize: 11,
                     fontWeight: FontWeight.w600,
                   ),
@@ -464,10 +474,8 @@ class _BudgetDetailScreenState extends ConsumerState<BudgetDetailScreen> {
     final decimals = currentCurrency.decimals > 0 ? 2 : 0;
     // The currency's own locale already yields the right separators;
     // forcing '.' to ',' here corrupted decimal currencies ("1,234,56").
-    final text = NumberFormat(
-      '#,##0.${'0' * decimals}',
-      currentCurrency.locale,
-    ).format(value);
+    final pattern = decimals > 0 ? '#,##0.${'0' * decimals}' : '#,##0';
+    final text = NumberFormat(pattern, currentCurrency.locale).format(value);
     final shown = hidden ? maskMoneyText(text) : text;
     return Column(
       children: [

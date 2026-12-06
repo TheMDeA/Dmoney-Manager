@@ -322,7 +322,7 @@ class WalletsScreen extends ConsumerWidget {
         selectedColor: context.accent,
         labelStyle: TextStyle(
           color: selected
-              ? Colors.black
+              ? onAccent(context.accent)
               : Theme.of(context).colorScheme.onSurface,
           fontWeight: FontWeight.w600,
         ),

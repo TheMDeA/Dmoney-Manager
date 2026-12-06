@@ -5796,6 +5796,60 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Upload receipt photos on mobile data'**
   String get syncSettingsPhotosMobileTitle;
+
+  /// No description provided for @txSaveAndAdd.
+  ///
+  /// In en, this message translates to:
+  /// **'Save & add'**
+  String get txSaveAndAdd;
+
+  /// No description provided for @txPayFullOwed.
+  ///
+  /// In en, this message translates to:
+  /// **'Pay full ({amount})'**
+  String txPayFullOwed(Object amount);
+
+  /// No description provided for @searchResultCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} results'**
+  String searchResultCount(Object count);
+
+  /// No description provided for @syncConflictsCurrent.
+  ///
+  /// In en, this message translates to:
+  /// **'Current'**
+  String get syncConflictsCurrent;
+
+  /// No description provided for @syncConflictsOverwrittenLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Overwritten'**
+  String get syncConflictsOverwrittenLabel;
+
+  /// No description provided for @syncConflictsDeleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Deleted on another device'**
+  String get syncConflictsDeleted;
+
+  /// No description provided for @syncConflictsDismissed.
+  ///
+  /// In en, this message translates to:
+  /// **'Conflict dismissed'**
+  String get syncConflictsDismissed;
+
+  /// No description provided for @syncStatusAttention.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync needs attention'**
+  String get syncStatusAttention;
+
+  /// No description provided for @fabQuickActions.
+  ///
+  /// In en, this message translates to:
+  /// **'Quick add'**
+  String get fabQuickActions;
 }
 
 class _AppLocalizationsDelegate

@@ -87,6 +87,20 @@ class TabIndexNotifier extends Notifier<int> {
 final tabIndexProvider =
     NotifierProvider<TabIndexNotifier, int>(TabIndexNotifier.new);
 
+/// Fires whenever the user taps the already-active bottom-nav tab so
+/// screens can scroll to the top or return to Today.
+class TabReselectNotifier extends Notifier<({int tab, int seq})> {
+  @override
+  ({int tab, int seq}) build() => (tab: -1, seq: 0);
+
+  void trigger(int tab) => state = (tab: tab, seq: state.seq + 1);
+}
+
+final tabReselectProvider =
+    NotifierProvider<TabReselectNotifier, ({int tab, int seq})>(
+      TabReselectNotifier.new,
+    );
+
 /// 'day' | 'week' | 'month' — the Home screen date-range switcher.
 class DateRangeNotifier extends Notifier<String> {
   @override
