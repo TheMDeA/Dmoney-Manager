@@ -21,6 +21,7 @@ import '../../core/widgets/section_header.dart';
 import '../../core/widgets/skeleton.dart';
 import '../../data/database/app_database.dart';
 import '../../state/providers.dart';
+import '../accounts/active_account_banner.dart';
 import '../transactions/transactions_screen.dart';
 import 'structure_screen.dart';
 
@@ -38,11 +39,18 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
   static const _animDuration = AppMotion.slow;
   static const _animCurve = Curves.easeOutCubic;
 
+  final _scrollController = ScrollController();
   DateTime _month = DateTime(DateTime.now().year, DateTime.now().month);
   int _touchedDonutIndex = -1;
   int _netWorthRange = 6;
   int? _trendSelected;
   int? _worthSelected;
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
 
   // Query streams, (re)created only when the month or account changes —
   // NOT on every build. Creating them inline in build() meant every
@@ -135,6 +143,16 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
     final l10n = AppLocalizations.of(context)!;
     _bindStreams(db, accountId);
 
+    ref.listen<({int tab, int seq})>(tabReselectProvider, (_, next) {
+      if (next.tab == 3 && _scrollController.hasClients) {
+        _scrollController.animateTo(
+          0,
+          duration: AppMotion.normal,
+          curve: AppMotion.enter,
+        );
+      }
+    });
+
     return Scaffold(
       body: AmbientGlow(
         child: Column(
@@ -143,7 +161,11 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
             ScreenHeader(title: l10n.statsTitle, tabIndex: 3),
             // Pinned above the scroll view so the month can be changed
             // from anywhere on the screen, not just at the top.
-            _monthSelector(context),
+            _monthSelector(context, l10n),
+            const Align(
+              alignment: Alignment.centerLeft,
+              child: ActiveAccountBanner(),
+            ),
             Expanded(
               child: StreamBuilder<List<CategoryTotal>>(
                 stream: _donutStream,
@@ -185,6 +207,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
                               final prevTotals =
                                   prevSnap.data ?? const <CategoryTotal>[];
                               return SingleChildScrollView(
+                                controller: _scrollController,
                                 padding: const EdgeInsets.fromLTRB(
                                   16,
                                   4,
@@ -258,14 +281,19 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
     );
   }
 
-  Widget _monthSelector(BuildContext context) {
+  Widget _monthSelector(BuildContext context, AppLocalizations l10n) {
     final months = monthAbbreviations();
+    final now = DateTime.now();
+    final isCurrentMonth =
+        _month.year == now.year && _month.month == now.month;
     void shift(int delta) => setState(() {
       _month = DateTime(_month.year, _month.month + delta);
       _touchedDonutIndex = -1;
     });
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
+    return Wrap(
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 4,
       children: [
         IconButton(
           onPressed: () {
@@ -285,6 +313,28 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
           },
           icon: const Icon(Icons.chevron_right),
         ),
+        if (!isCurrentMonth)
+          ActionChip(
+            label: Text(
+              l10n.exportThisMonth,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: context.accent,
+              ),
+            ),
+            side: BorderSide(color: context.accent.withValues(alpha: 0.4)),
+            backgroundColor: context.accent.withValues(alpha: 0.1),
+            visualDensity: VisualDensity.compact,
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            onPressed: () {
+              Haptics.select();
+              setState(() {
+                _month = DateTime(now.year, now.month);
+                _touchedDonutIndex = -1;
+              });
+            },
+          ),
       ],
     );
   }
@@ -726,11 +776,12 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
   // -------------------------------- donut --------------------------------
 
   /// A donut slice: either a real category or the aggregated "Other".
-  ({String name, String colorHex, int amount}) _sliceOf(
+  ({int? categoryId, String name, String colorHex, int amount}) _sliceOf(
     CategoryTotal e,
     Map<int, Category> cats,
     AppLocalizations l10n,
   ) => (
+    categoryId: e.categoryId,
     name: cats[e.categoryId]?.name ?? l10n.statsOther,
     colorHex: cats[e.categoryId]?.colorHex ?? '#9CA3AF',
     amount: e.total,
@@ -761,15 +812,17 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
     }
 
     // Top 5 slices + an aggregated "Other" so no spending goes missing.
-    final slices = <({String name, String colorHex, int amount})>[
-      for (final e in sorted.take(5)) _sliceOf(e, cats, l10n),
-      if (sorted.length > 5)
-        (
-          name: l10n.statsOther,
-          colorHex: '#9CA3AF',
-          amount: sorted.skip(5).fold<int>(0, (s, e) => s + e.total),
-        ),
-    ];
+    final slices =
+        <({int? categoryId, String name, String colorHex, int amount})>[
+          for (final e in sorted.take(5)) _sliceOf(e, cats, l10n),
+          if (sorted.length > 5)
+            (
+              categoryId: null,
+              name: l10n.statsOther,
+              colorHex: '#9CA3AF',
+              amount: sorted.skip(5).fold<int>(0, (s, e) => s + e.total),
+            ),
+        ];
     if (_touchedDonutIndex >= slices.length) _touchedDonutIndex = -1;
     final touched = _touchedDonutIndex >= 0 ? slices[_touchedDonutIndex] : null;
 
@@ -870,6 +923,23 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
                   _touchedDonutIndex = _touchedDonutIndex == i ? -1 : i;
                 });
               },
+              onDoubleTap: () {
+                Haptics.select();
+                final s = slices[i];
+                if (s.categoryId != null) {
+                  showCategoryTransactionsSheet(
+                    context,
+                    ref,
+                    categoryId: s.categoryId!,
+                    categoryName: s.name,
+                    total: s.amount,
+                    month: _month,
+                    kind: 'expense',
+                  );
+                } else {
+                  StructureScreen.open(context, month: _month);
+                }
+              },
             ),
         ],
       ),
@@ -884,9 +954,11 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
     required bool selected,
     required bool hidden,
     required VoidCallback onTap,
+    VoidCallback? onDoubleTap,
   }) {
     return InkWell(
       onTap: onTap,
+      onDoubleTap: onDoubleTap,
       borderRadius: BorderRadius.circular(8),
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),

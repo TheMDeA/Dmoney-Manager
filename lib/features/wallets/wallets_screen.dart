@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:dmoney_manager/l10n/app_localizations.dart';
+import '../../core/services/sync_refresh.dart';
 import '../../core/theme/app_motion.dart';
 import '../../core/widgets/coin_refresh_indicator.dart';
 import '../../core/widgets/entrance.dart';
@@ -32,15 +33,38 @@ import 'widgets/wallet_badge.dart';
 /// Wallets grouped under a Personal / Work / Family account switcher,
 /// rendered as a fanned card stack. Tapping a card focuses it: it slides
 /// to the front and expands with quick actions and recent transactions.
-class WalletsScreen extends ConsumerWidget {
+class WalletsScreen extends ConsumerStatefulWidget {
   const WalletsScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<WalletsScreen> createState() => _WalletsScreenState();
+}
+
+class _WalletsScreenState extends ConsumerState<WalletsScreen> {
+  final _scrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final db = ref.watch(databaseProvider);
     final selectedAccount = ref.watch(selectedAccountProvider);
     final hidden = ref.watch(balanceHiddenProvider);
+
+    ref.listen<({int tab, int seq})>(tabReselectProvider, (_, next) {
+      if (next.tab == 1 && _scrollController.hasClients) {
+        _scrollController.animateTo(
+          0,
+          duration: AppMotion.normal,
+          curve: AppMotion.enter,
+        );
+      }
+    });
 
     return Scaffold(
       body: AmbientGlow(
@@ -104,38 +128,38 @@ class WalletsScreen extends ConsumerWidget {
                             if (list.length < 3) list.add(d);
                           }
                           return CoinRefreshIndicator(
-                            onRefresh: () async {
-                              Haptics.light();
-                              await Future.delayed(
-                                const Duration(milliseconds: 450),
-                              );
-                            },
+                            onRefresh: () =>
+                                runPullToRefreshSync(context, ref),
                             child: ListView(
+                              controller: _scrollController,
+                              physics: const AlwaysScrollableScrollPhysics(),
                               padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
                               children: [
-                                SingleChildScrollView(
-                                  scrollDirection: Axis.horizontal,
-                                  child: Row(
-                                    children: [
-                                      _accountChip(
-                                        context,
-                                        ref,
-                                        null,
-                                        l10n.commonAll,
-                                        selectedAccount == null,
-                                      ),
-                                      for (final a in accounts)
+                                if (accounts.length > 1) ...[
+                                  SingleChildScrollView(
+                                    scrollDirection: Axis.horizontal,
+                                    child: Row(
+                                      children: [
                                         _accountChip(
                                           context,
                                           ref,
-                                          a.id,
-                                          a.name,
-                                          selectedAccount == a.id,
+                                          null,
+                                          l10n.commonAll,
+                                          selectedAccount == null,
                                         ),
-                                    ],
+                                        for (final a in accounts)
+                                          _accountChip(
+                                            context,
+                                            ref,
+                                            a.id,
+                                            a.name,
+                                            selectedAccount == a.id,
+                                          ),
+                                      ],
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(height: 12),
+                                  const SizedBox(height: 12),
+                                ],
                                 GlassCard(
                                   child: Column(
                                     crossAxisAlignment:

@@ -51,7 +51,7 @@ class TransactionDetailScreen extends ConsumerStatefulWidget {
 
 class _TransactionDetailScreenState
     extends ConsumerState<TransactionDetailScreen> {
-  late Future<TransactionWithDetails?> _future;
+  late Future<({TransactionWithDetails? details, int fee})> _future;
   late String _iconKey = widget.iconKey;
   late String _colorHex = widget.colorHex;
   late String _title = widget.title;
@@ -63,10 +63,11 @@ class _TransactionDetailScreenState
   }
 
   Future<void> _refresh() async {
-    final d = await _load(ref.read(databaseProvider));
+    final loaded = await _load(ref.read(databaseProvider));
+    final d = loaded.details;
     if (!mounted) return;
     setState(() {
-      _future = Future.value(d);
+      _future = Future.value(loaded);
       // Keep the hoisted header in sync after edits.
       if (d != null) {
         _iconKey = d.category.iconKey;
@@ -98,7 +99,7 @@ class _TransactionDetailScreenState
             tooltip: l10n.commonEdit,
             onPressed: () async {
               Haptics.select();
-              final d = await _future;
+              final d = (await _future).details;
               if (!context.mounted || d == null) return;
               if (await editTransaction(context, d)) _refresh();
             },
@@ -107,7 +108,7 @@ class _TransactionDetailScreenState
           IconButton(
             tooltip: l10n.commonDelete,
             onPressed: () async {
-              final d = await _future;
+              final d = (await _future).details;
               if (!context.mounted || d == null) return;
               await deleteTransactionFlow(context, ref, d,
                   afterDelete: () => Navigator.of(context).pop());
@@ -150,10 +151,11 @@ class _TransactionDetailScreenState
             ),
           ),
           Expanded(
-            child: FutureBuilder<TransactionWithDetails?>(
+            child: FutureBuilder<({TransactionWithDetails? details, int fee})>(
               future: _future,
               builder: (context, snap) {
-          final d = snap.data;
+          final d = snap.data?.details;
+          final fee = snap.data?.fee ?? 0;
           if (d == null) {
             if (snap.connectionState == ConnectionState.waiting) {
               return const Center(child: CircularProgressIndicator());
@@ -210,8 +212,15 @@ class _TransactionDetailScreenState
                       : formatSignedMoney(t.amount, isIncome: isIncome),
                   valueColor: isTransfer
                       ? null
-                      : (isIncome ? AppColors.income : AppColors.expense),
+                      : (isIncome ? context.income : context.expense),
                 ),
+                if (isTransfer && fee > 0)
+                  _row(
+                    context,
+                    l10n.txFee,
+                    '-${formatMoney(fee)}',
+                    valueColor: context.expense,
+                  ),
                 _row(context, l10n.txDate, formatDateTime(t.date)),
                 if (isTransfer)
                   _transferWalletRow(context, db, t, l10n)
@@ -239,8 +248,18 @@ class _TransactionDetailScreenState
     );
   }
 
-  Future<TransactionWithDetails?> _load(AppDatabase db) =>
-      db.getTransactionDetailById(widget.transactionId);
+  Future<({TransactionWithDetails? details, int fee})> _load(
+    AppDatabase db,
+  ) async {
+    final details = await db.getTransactionDetailById(widget.transactionId);
+    var fee = 0;
+    if (details != null && details.transaction.kind == 'transfer') {
+      for (final f in await db.transferFeeRows(details.transaction.id)) {
+        fee += f.amount;
+      }
+    }
+    return (details: details, fee: fee);
+  }
 
   Widget _transferWalletRow(
       BuildContext context, AppDatabase db, Transaction t, AppLocalizations l10n) {

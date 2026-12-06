@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:dmoney_manager/l10n/app_localizations.dart';
+import '../../core/theme/app_motion.dart';
 import '../../core/widgets/entrance.dart';
 import '../../core/widgets/app_page_route.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -20,6 +21,7 @@ import '../../core/widgets/pressable.dart';
 import '../../core/widgets/section_header.dart';
 import '../../data/database/app_database.dart';
 import '../../state/providers.dart';
+import '../accounts/active_account_banner.dart';
 import '../debts/debts_screen.dart';
 import '../debts/debt_detail_screen.dart';
 import 'budget_detail_screen.dart';
@@ -28,11 +30,24 @@ import 'goal_detail_screen.dart';
 import 'goal_form_sheet.dart';
 
 /// Budgets with threshold alerts, savings goals, and a debt preview.
-class BudgetsScreen extends ConsumerWidget {
+class BudgetsScreen extends ConsumerStatefulWidget {
   const BudgetsScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<BudgetsScreen> createState() => _BudgetsScreenState();
+}
+
+class _BudgetsScreenState extends ConsumerState<BudgetsScreen> {
+  final _scrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final db = ref.watch(databaseProvider);
     final accountId = ref.watch(selectedAccountProvider);
     final hidden = ref.watch(balanceHiddenProvider);
@@ -41,12 +56,26 @@ class BudgetsScreen extends ConsumerWidget {
     final daysInMonth = DateTime(now.year, now.month + 1, 0).day;
     final l10n = AppLocalizations.of(context)!;
 
+    ref.listen<({int tab, int seq})>(tabReselectProvider, (_, next) {
+      if (next.tab == 4 && _scrollController.hasClients) {
+        _scrollController.animateTo(
+          0,
+          duration: AppMotion.normal,
+          curve: AppMotion.enter,
+        );
+      }
+    });
+
     return Scaffold(
       body: AmbientGlow(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             ScreenHeader(title: l10n.budgetsTitle, tabIndex: 4),
+            const Align(
+              alignment: Alignment.centerLeft,
+              child: ActiveAccountBanner(),
+            ),
             Expanded(
               child: StreamBuilder<List<Budget>>(
                 stream: db.watchBudgets(mk),
@@ -85,6 +114,7 @@ class BudgetsScreen extends ConsumerWidget {
                           );
 
                           return SingleChildScrollView(
+                            controller: _scrollController,
                             padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,

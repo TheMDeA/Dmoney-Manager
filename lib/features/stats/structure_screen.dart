@@ -19,6 +19,7 @@ import '../../core/widgets/sliding_segmented.dart';
 import '../../core/widgets/glass_card.dart';
 import '../../data/database/app_database.dart';
 import '../../state/providers.dart';
+import '../accounts/active_account_banner.dart';
 import '../transactions/widgets/month_selector.dart';
 import '../transactions/widgets/transaction_tile.dart';
 
@@ -114,6 +115,10 @@ class _StructureScreenState extends ConsumerState<StructureScreen> {
       body: Column(
         children: [
           MonthSelector(month: _month, onShift: _shift, onPick: _pickMonth),
+          const Align(
+            alignment: Alignment.centerLeft,
+            child: ActiveAccountBanner(),
+          ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
             child: SizedBox(
@@ -425,101 +430,125 @@ class _StructureScreenState extends ConsumerState<StructureScreen> {
 
   /// Drill-down: the category's transactions for the shown month.
   void _openCategory(CategoryStat s, Category? c, AppLocalizations l10n) {
-    final db = ref.read(databaseProvider);
-    final accountId = ref.read(selectedAccountProvider);
-    final from = DateTime(_month.year, _month.month);
-    final to = DateTime(
-      _month.year,
-      _month.month + 1,
-    ).subtract(const Duration(seconds: 1));
-    final name = c?.name ?? l10n.statsUnknown;
-    // Modal sheet: capture the flag at open (the Home eye can't be
-    // reached while it is up).
-    final hidden = ref.read(balanceHiddenProvider);
-    String m(int v) => hidden ? maskMoneyText(formatMoney(v)) : formatMoney(v);
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      builder: (_) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.6,
-        minChildSize: 0.4,
-        maxChildSize: 0.9,
-        builder: (_, controller) => Column(
-          children: [
-            const SizedBox(height: 12),
-            Container(
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                color: context.hairline,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      name,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 18,
-                      ),
-                    ),
-                  ),
-                  _isIncome
-                      ? Text(
-                          m(s.total),
-                          style: const TextStyle(
-                            color: AppColors.income,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 15,
-                          ),
-                        )
-                      : Text(
-                          '-${m(s.total)}',
-                          style: const TextStyle(
-                            color: AppColors.expense,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 15,
-                          ),
-                        ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: StreamBuilder<List<TransactionWithDetails>>(
-                stream: db.watchCashTransactionsForCategory(
-                  s.categoryId,
-                  from,
-                  to,
-                  kind: _kind,
-                  accountId: accountId,
-                ),
-                builder: (context, snap) {
-                  final items = snap.data ?? const <TransactionWithDetails>[];
-                  if (items.isEmpty) {
-                    return EmptyState(
-                      icon: Icons.receipt_long_outlined,
-                      message: l10n.statsNoTransactions,
-                    );
-                  }
-                  return ListView.builder(
-                    controller: controller,
-                    padding: const EdgeInsets.only(bottom: 24),
-                    itemCount: items.length,
-                    itemBuilder: (_, i) => TransactionTile(details: items[i]),
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
-      ),
+    showCategoryTransactionsSheet(
+      context,
+      ref,
+      categoryId: s.categoryId,
+      categoryName: c?.name ?? l10n.statsUnknown,
+      total: s.total,
+      month: _month,
+      kind: _kind,
     );
   }
+}
+
+/// Modal bottom sheet listing a category's cash-basis transactions for [month].
+/// Shared by StructureScreen rows and StatsScreen spending-breakdown double-taps.
+void showCategoryTransactionsSheet(
+  BuildContext context,
+  WidgetRef ref, {
+  required int categoryId,
+  required String categoryName,
+  required int total,
+  required DateTime month,
+  required String kind,
+}) {
+  final db = ref.read(databaseProvider);
+  final accountId = ref.read(selectedAccountProvider);
+  final from = DateTime(month.year, month.month);
+  final to = DateTime(
+    month.year,
+    month.month + 1,
+  ).subtract(const Duration(seconds: 1));
+  // Modal sheet: capture the flag at open (the Home eye can't be
+  // reached while it is up).
+  final hidden = ref.read(balanceHiddenProvider);
+  final l10n = AppLocalizations.of(context)!;
+  final isIncome = kind == 'income';
+  String m(int v) => hidden ? maskMoneyText(formatMoney(v)) : formatMoney(v);
+  showModalBottomSheet(
+    context: context,
+    isScrollControlled: true,
+    builder: (_) => DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.6,
+      minChildSize: 0.4,
+      maxChildSize: 0.9,
+      builder: (sheetCtx, controller) => Column(
+        children: [
+          const SizedBox(height: 12),
+          Container(
+            width: 40,
+            height: 4,
+            decoration: BoxDecoration(
+              color: sheetCtx.hairline,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    categoryName,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 18,
+                    ),
+                  ),
+                ),
+                isIncome
+                    ? Text(
+                        m(total),
+                        style: TextStyle(
+                          color: sheetCtx.income,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 15,
+                        ),
+                      )
+                    : Text(
+                        '-${m(total)}',
+                        style: TextStyle(
+                          color: sheetCtx.expense,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 15,
+                        ),
+                      ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: StreamBuilder<List<TransactionWithDetails>>(
+              stream: db.watchCashTransactionsForCategory(
+                categoryId,
+                from,
+                to,
+                kind: kind,
+                accountId: accountId,
+              ),
+              builder: (context, snap) {
+                final items = snap.data ?? const <TransactionWithDetails>[];
+                if (items.isEmpty) {
+                  return EmptyState(
+                    icon: Icons.receipt_long_outlined,
+                    message: l10n.statsNoTransactions,
+                  );
+                }
+                return ListView.builder(
+                  controller: controller,
+                  padding: const EdgeInsets.only(bottom: 24),
+                  itemCount: items.length,
+                  itemBuilder: (_, i) =>
+                      TransactionTile(details: items[i], showDate: true),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 class _Callout {

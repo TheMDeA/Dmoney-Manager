@@ -15,6 +15,7 @@ import '../../core/utils/formatters.dart';
 import '../../data/database/app_database.dart';
 import '../../state/providers.dart';
 import '../../core/utils/haptics.dart';
+import '../accounts/active_account_banner.dart';
 import '../transactions/transaction_detail_screen.dart';
 import 'budget_form_sheet.dart';
 
@@ -66,55 +67,78 @@ class _BudgetDetailScreenState extends ConsumerState<BudgetDetailScreen> {
           ),
         ],
       ),
-      body: StreamBuilder<List<Budget>>(
-        stream: db.watchBudgets(widget.month),
-        builder: (context, bSnap) {
-          final budgets = bSnap.data ?? const <Budget>[];
-          Budget? found;
-          for (final b in budgets) {
-            if (b.id == widget.budgetId) found = b;
-          }
-          final budget = found;
-          if (budget == null) {
-            return Center(
-              child: Text(
-                l10n.budgetsNotFound,
-                style: TextStyle(color: context.textMuted),
-              ),
-            );
-          }
-          final categoryId = budget.categoryId;
-          final parts = widget.month.split('-');
-          final monthStart = DateTime(int.parse(parts[0]), int.parse(parts[1]));
-          final monthEnd = DateTime(
-            monthStart.year,
-            monthStart.month + 1,
-          ).subtract(const Duration(seconds: 1));
-          return StreamBuilder<List<TransactionWithDetails>>(
-            stream: db.watchCashTransactionsForCategory(
-              categoryId,
-              monthStart,
-              monthEnd,
-              // Effective kind: installments count as spending here even
-              // though their stored kind is 'transfer'.
-              kind: 'expense',
-              accountId: accountId,
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Align(
+            alignment: Alignment.centerLeft,
+            child: ActiveAccountBanner(),
+          ),
+          Expanded(
+            child: StreamBuilder<List<Budget>>(
+              stream: db.watchBudgets(widget.month),
+              builder: (context, bSnap) {
+                final budgets = bSnap.data ?? const <Budget>[];
+                Budget? found;
+                for (final b in budgets) {
+                  if (b.id == widget.budgetId) found = b;
+                }
+                final budget = found;
+                if (budget == null) {
+                  return Center(
+                    child: Text(
+                      l10n.budgetsNotFound,
+                      style: TextStyle(color: context.textMuted),
+                    ),
+                  );
+                }
+                final categoryId = budget.categoryId;
+                final parts = widget.month.split('-');
+                final monthStart = DateTime(
+                  int.parse(parts[0]),
+                  int.parse(parts[1]),
+                );
+                final monthEnd = DateTime(
+                  monthStart.year,
+                  monthStart.month + 1,
+                ).subtract(const Duration(seconds: 1));
+                return StreamBuilder<List<TransactionWithDetails>>(
+                  stream: db.watchCashTransactionsForCategory(
+                    categoryId,
+                    monthStart,
+                    monthEnd,
+                    // Effective kind: installments count as spending here even
+                    // though their stored kind is 'transfer'.
+                    kind: 'expense',
+                    accountId: accountId,
+                  ),
+                  builder: (context, txSnap) {
+                    final txs =
+                        txSnap.data ?? const <TransactionWithDetails>[];
+                    return StreamBuilder<List<Category>>(
+                      stream: db.watchCategories(),
+                      builder: (context, catSnap) {
+                        Category? cat;
+                        for (final c
+                            in catSnap.data ?? const <Category>[]) {
+                          if (c.id == categoryId) cat = c;
+                        }
+                        return _content(
+                          context,
+                          db,
+                          budget,
+                          cat,
+                          txs,
+                          hidden,
+                        );
+                      },
+                    );
+                  },
+                );
+              },
             ),
-            builder: (context, txSnap) {
-              final txs = txSnap.data ?? const <TransactionWithDetails>[];
-              return StreamBuilder<List<Category>>(
-                stream: db.watchCategories(),
-                builder: (context, catSnap) {
-                  Category? cat;
-                  for (final c in catSnap.data ?? const <Category>[]) {
-                    if (c.id == categoryId) cat = c;
-                  }
-                  return _content(context, db, budget, cat, txs, hidden);
-                },
-              );
-            },
-          );
-        },
+          ),
+        ],
       ),
     );
   }

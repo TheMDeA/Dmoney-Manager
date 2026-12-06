@@ -28,12 +28,13 @@ class GlassCard extends StatelessWidget {
     final base = isDark
         ? Colors.white.withValues(alpha: 0.06)
         : Colors.white.withValues(alpha: 0.65);
-    final card = ClipRRect(
-      borderRadius: BorderRadius.circular(borderRadius),
+    final radius = BorderRadius.circular(borderRadius);
+    final inner = Padding(padding: padding, child: child);
+    return ClipRRect(
+      borderRadius: radius,
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-        child: Container(
-          padding: padding,
+        child: DecoratedBox(
           decoration: BoxDecoration(
             gradient: glowColor == null
                 ? null
@@ -43,7 +44,7 @@ class GlassCard extends StatelessWidget {
                     colors: [glowColor!.withValues(alpha: 0.16), base],
                   ),
             color: glowColor == null ? base : null,
-            borderRadius: BorderRadius.circular(borderRadius),
+            borderRadius: radius,
             border: Border.all(
               color:
                   glowColor?.withValues(alpha: 0.28) ??
@@ -52,11 +53,20 @@ class GlassCard extends StatelessWidget {
                       : Colors.black.withValues(alpha: 0.06)),
             ),
           ),
-          child: child,
+          child: Material(
+            type: MaterialType.transparency,
+            borderRadius: radius,
+            clipBehavior: Clip.antiAlias,
+            child: onTap == null
+                ? inner
+                : InkWell(
+                    onTap: onTap,
+                    borderRadius: radius,
+                    child: inner,
+                  ),
+          ),
         ),
       ),
     );
-    if (onTap == null) return card;
-    return GestureDetector(onTap: onTap, child: card);
   }
 }
