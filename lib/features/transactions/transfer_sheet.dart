@@ -169,7 +169,9 @@ class _TransferSheetState extends ConsumerState<TransferSheet> {
       children: [
         FormSheet(
           title: _editing ? l10n.txEditRecord : l10n.txTransfer,
-          subtitle: _editing ? null : l10n.txMoveMoney,
+          subtitle: (_editing || widget.topSlot != null)
+              ? null
+              : l10n.txMoveMoney,
           actionLabel: _editing ? l10n.commonSaveChanges : l10n.txTransfer,
           onAction: _save,
           busy: _saving,

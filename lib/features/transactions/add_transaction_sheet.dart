@@ -79,8 +79,8 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
   final _amountCtrl = TextEditingController();
   final _descCtrl = TextEditingController();
   final _memoCtrl = TextEditingController();
-  final _amountFocus = FocusNode();
   final _descFocus = FocusNode();
+  final _segmentedKey = GlobalKey();
   // Snackbars go through the ambient messenger: this sheet is always
   // presented inside a SheetScaffold (via showSnackSheet), whose
   // Scaffold presents them at the bottom of the screen, above the
@@ -220,7 +220,6 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
     _customTenorCtrl.dispose();
     _descCtrl.dispose();
     _memoCtrl.dispose();
-    _amountFocus.dispose();
     _descFocus.dispose();
     super.dispose();
   }
@@ -370,6 +369,7 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
     final l10n = AppLocalizations.of(context)!;
     final db = ref.watch(databaseProvider);
     final segmented = SlidingSegmented<String>(
+      key: _segmentedKey,
       values: const ['expense', 'income', 'transfer'],
       labels: [l10n.txExpense, l10n.txIncome, l10n.txTransfer],
       selected: _kind,
@@ -401,9 +401,7 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
               ? l10n.txEditRecord
               : (_kind == 'income' ? l10n.txAddIncome : l10n.txAddExpense),
           actionLabel: _editing ? l10n.commonSaveChanges : l10n.commonSave,
-          onAction: () => _save(),
-          secondaryActionLabel: _editing ? null : l10n.txSaveAndAdd,
-          onSecondaryAction: _editing ? null : () => _save(addAnother: true),
+          onAction: _save,
           busy: _saving,
           children: [
             _editing
@@ -428,7 +426,6 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
               controller: _amountShake,
               child: FormAmountEntry(
                 controller: _amountCtrl,
-                focusNode: _amountFocus,
                 textInputAction: TextInputAction.next,
                 onSubmitted: (_) => _descFocus.requestFocus(),
               ),
@@ -1019,7 +1016,7 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
     }
   }
 
-  Future<void> _save({bool addAnother = false}) async {
+  Future<void> _save() async {
     final l10n = AppLocalizations.of(context)!;
     final amount = parseAmountInput(_amountCtrl.text);
     final desc = _descCtrl.text.trim();
@@ -1360,33 +1357,6 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
     timer.cancel();
     _successGate = null;
     if (!mounted) return;
-    if (addAnother && !_editing) {
-      _suggestedId = null;
-      _descSuggestions = const [];
-      _lastQuoteAmount = -1;
-      _amountError = null;
-      _descError = null;
-      _categoryError = null;
-      _walletError = null;
-      _tenorError = null;
-      _amountCtrl.clear();
-      _descCtrl.clear();
-      _memoCtrl.clear();
-      _customTenorCtrl.clear();
-      setState(() {
-        _success = false;
-        _photoPath = null;
-        _categoryId = null;
-        _tenor = 1;
-        _customTenor = false;
-        _time = TimeOfDay.now();
-      });
-      messenger.showSnackBar(SnackBar(content: Text(savedText)));
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _amountFocus.requestFocus();
-      });
-      return;
-    }
     Navigator.of(context).pop();
     messenger.showSnackBar(SnackBar(content: Text(savedText)));
   }

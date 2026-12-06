@@ -1,6 +1,7 @@
-## [3.1.1] - 2026-12-05
+## [3.1.2] - 2026-12-05
 
 ### Changed
-- Restored the Category quick-pick grid to its default 3 picks in standard category order (reverted frequent-category sorting and 7-pick expansion).
-- Restored the Templates row in the Add Transaction sheet so it always displays `+ Save current` even when no templates exist yet, and kept the Receipt section focused on receipt attachment.
-- Opening the Add Transaction or Transfer sheet no longer auto-focuses the Amount field and pops up the keyboard immediately.
+- Removed the "Save & add" button from the Add Transaction sheet, restoring a single full-width Save button.
+
+### Fixed
+- The segmented pill in the Add Transaction sheet now slides smoothly when switching to and from the Transfer tab, and the header height stays aligned across Expense, Income, and Transfer.

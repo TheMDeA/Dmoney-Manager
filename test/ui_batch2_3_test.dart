@@ -19,6 +19,7 @@ import 'package:dmoney_manager/core/theme/app_theme.dart';
 import 'package:dmoney_manager/core/utils/expression.dart';
 import 'package:dmoney_manager/core/widgets/calculator_sheet.dart';
 import 'package:dmoney_manager/core/widgets/form_sheet.dart';
+import 'package:dmoney_manager/core/widgets/sliding_segmented.dart';
 import 'package:dmoney_manager/data/database/app_database.dart';
 import 'package:dmoney_manager/features/accounts/active_account_banner.dart';
 import 'package:dmoney_manager/features/home/home_screen.dart';
@@ -229,7 +230,7 @@ void main() {
 
   group('3. AddTransactionSheet faster logging', () {
     testWidgets(
-      'optional description, Save & add flow, lastWalletId persistence, inline Transfer switch',
+      'optional description, lastWalletId persistence, inline Transfer switch',
       (tester) async {
         tester.view.physicalSize = const Size(1200, 2600);
         tester.view.devicePixelRatio = 2.0;
@@ -270,7 +271,8 @@ void main() {
         await tester.tap(find.text('Add'));
         await settle(tester);
 
-        // Save & add with blank description (optional description).
+        // Save & add button is removed; Save saves with blank description.
+        expect(find.text('Save & add'), findsNothing);
         await tester.enterText(find.byType(TextField).first, '25000');
         await tester.pump();
         final catTile = find.text(targetCat.name).first;
@@ -282,34 +284,31 @@ void main() {
         await tester.tap(bankChip);
         await tester.pump();
 
-        final saveAndAddBtn = find.text('Save & add');
-        await tester.ensureVisible(saveAndAddBtn);
-        await tester.tap(saveAndAddBtn);
+        final saveBtn = find.widgetWithText(FilledButton, 'Save');
+        await tester.ensureVisible(saveBtn);
+        await tester.tap(saveBtn);
         await settle(tester);
         await tester.pump(const Duration(milliseconds: 500));
         await settle(tester);
 
         ScaffoldMessenger.of(
-          tester.element(find.byType(AddTransactionSheet)),
+          tester.element(find.text('Add')),
         ).clearSnackBars();
         await tester.pumpAndSettle();
 
-        // Sheet stays open for second entry; lastWalletId persisted to Bank BCA.
-        expect(find.text('Save & add'), findsOneWidget);
+        // lastWalletId persisted to Bank BCA; reopening auto-selects Bank BCA.
         expect(AppPrefs.lastWalletId, seeded.bankId);
-        // Scroll sheet back to top and save a second transaction with Save while Bank BCA remains selected.
-        await tester.drag(
-          find.byType(SingleChildScrollView).first,
-          const Offset(0, 400),
-        );
+        await tester.tap(find.text('Add'));
         await settle(tester);
         await tester.enterText(find.byType(TextField).first, '15000');
         await tester.pump();
-        await tester.tap(catTile);
+        final catTile2 = find.text(targetCat.name).first;
+        await tester.ensureVisible(catTile2);
+        await tester.tap(catTile2);
         await tester.pump();
-        final saveBtn = find.widgetWithText(FilledButton, 'Save');
-        await tester.ensureVisible(saveBtn);
-        await tester.tap(saveBtn);
+        final saveBtn2 = find.widgetWithText(FilledButton, 'Save');
+        await tester.ensureVisible(saveBtn2);
+        await tester.tap(saveBtn2);
         await settle(tester);
         await tester.pump(const Duration(milliseconds: 500));
         await settle(tester);
@@ -322,12 +321,47 @@ void main() {
         expect(bankBlank.length, 2);
         expect(bankBlank.map((t) => t.amount), containsAll([25000, 15000]));
 
-        // Reopen sheet -> switching segmented control to Transfer embeds TransferSheet.
+        // Reopen sheet -> switching segmented control to Transfer embeds TransferSheet
+        // and animates the sliding pill in both directions.
         await tester.tap(find.text('Add'));
         await settle(tester);
-        await tester.tap(find.text('Transfer'));
+        double pillLeft() => tester
+            .widget<Positioned>(
+              find.descendant(
+                of: find.byType(SlidingSegmented<String>),
+                matching: find.byType(Positioned),
+              ),
+            )
+            .left!;
+        expect(pillLeft(), 0.0);
+        await tester.tap(
+          find.descendant(
+            of: find.byType(SlidingSegmented<String>),
+            matching: find.text('Transfer'),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 80));
+        final midToTransfer = pillLeft();
         await settle(tester);
+        final settledTransferLeft = pillLeft();
         expect(find.byType(TransferSheet), findsOneWidget);
+        expect(midToTransfer, greaterThan(0.0));
+        expect(midToTransfer, lessThan(settledTransferLeft));
+
+        await tester.tap(
+          find.descendant(
+            of: find.byType(SlidingSegmented<String>),
+            matching: find.text('Expense'),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 80));
+        final midBack = pillLeft();
+        await settle(tester);
+        expect(midBack, greaterThan(0.0));
+        expect(midBack, lessThan(settledTransferLeft));
+        expect(pillLeft(), 0.0);
 
         await closeDb(tester, db);
       },
