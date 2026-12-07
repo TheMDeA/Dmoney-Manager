@@ -574,7 +574,7 @@ class _BudgetDetailScreenState extends ConsumerState<BudgetDetailScreen> {
               formatSignedMoney(d.transaction.amount, isIncome: false),
               style: AppTextStyles.amount(
                 size: 15,
-              ).copyWith(color: AppColors.expense),
+              ).copyWith(color: context.expense),
             ),
           ],
         ),
@@ -611,7 +611,7 @@ class _BudgetDetailScreenState extends ConsumerState<BudgetDetailScreen> {
                 Haptics.medium();
                 Navigator.pop(context, true);
               },
-              style: FilledButton.styleFrom(backgroundColor: AppColors.expense),
+              style: FilledButton.styleFrom(backgroundColor: context.expense),
               child: Text(l10n.commonDelete),
             ),
           ],

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/services/app_prefs.dart';
 import '../../core/services/notification_service.dart';
 import '../../core/services/paylater_reminder_sync.dart';
+import '../../data/database/app_database.dart';
 import '../../state/providers.dart';
 import '../../core/theme/app_colors.dart';
 

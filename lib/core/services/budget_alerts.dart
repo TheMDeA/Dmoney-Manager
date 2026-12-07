@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../data/database/app_database.dart';
 import '../../state/providers.dart';
 import '../utils/app_locale.dart';
 import '../utils/cash_basis.dart';
@@ -14,12 +17,14 @@ Future<void> checkBudgetAlerts(WidgetRef ref) async {
   final db = ref.read(databaseProvider);
   final now = DateTime.now();
   final mk = monthKey(now);
+  unawaited(AppPrefs.pruneOldBudgetNotifiedKeys(mk));
   final monthStart = DateTime(now.year, now.month);
+  final monthEnd = DateTime(now.year, now.month + 1, 0, 23, 59, 59, 999);
 
   final budgets =
       await (db.select(db.budgets)..where((b) => b.month.equals(mk))).get();
   if (budgets.isEmpty) return;
-  final txs = await db.getTransactionsInRange(monthStart, now);
+  final txs = await db.getTransactionsInRange(monthStart, monthEnd);
   final cats = {
     for (final c in await db.select(db.categories).get()) c.id: c.name,
   };
@@ -61,18 +66,26 @@ Future<void> checkBudgetAlerts(WidgetRef ref) async {
     final spent = spentByCat[b.categoryId] ?? 0;
     if (b.limit <= 0) continue;
     final percent = (spent / b.limit * 100).floor();
-    for (final level in [80, 100]) {
-      if (percent >= level && !AppPrefs.budgetLevelNotified(b.id, mk, level)) {
-        await NotificationService.showBudgetAlert(
-          budgetId: b.id,
-          categoryName:
-              cats[b.categoryId] ??
-              localizedOrFallback((l) => l.notifBudgetFallback, 'Budget'),
-          percent: percent,
-          over: level == 100,
-        );
-        await AppPrefs.markBudgetLevelNotified(b.id, mk, level);
-      }
+    final catName =
+        cats[b.categoryId] ??
+        localizedOrFallback((l) => l.notifBudgetFallback, 'Budget');
+    if (percent >= 100 && !AppPrefs.budgetLevelNotified(b.id, mk, 100)) {
+      await NotificationService.showBudgetAlert(
+        budgetId: b.id,
+        categoryName: catName,
+        percent: percent,
+        over: true,
+      );
+      await AppPrefs.markBudgetLevelNotified(b.id, mk, 80);
+      await AppPrefs.markBudgetLevelNotified(b.id, mk, 100);
+    } else if (percent >= 80 && !AppPrefs.budgetLevelNotified(b.id, mk, 80)) {
+      await NotificationService.showBudgetAlert(
+        budgetId: b.id,
+        categoryName: catName,
+        percent: percent,
+        over: false,
+      );
+      await AppPrefs.markBudgetLevelNotified(b.id, mk, 80);
     }
   }
 }

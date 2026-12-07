@@ -156,21 +156,21 @@ class _BudgetsScreenState extends ConsumerState<BudgetsScreen> {
                                     child: Container(
                                       padding: const EdgeInsets.all(14),
                                       decoration: BoxDecoration(
-                                        color: AppColors.expense.withValues(
+                                        color: context.expense.withValues(
                                           alpha: 0.12,
                                         ),
                                         borderRadius: BorderRadius.circular(16),
                                         border: Border.all(
-                                          color: AppColors.expense.withValues(
+                                          color: context.expense.withValues(
                                             alpha: 0.35,
                                           ),
                                         ),
                                       ),
                                       child: Row(
                                         children: [
-                                          const Icon(
+                                          Icon(
                                             Icons.warning_amber_rounded,
-                                            color: AppColors.expense,
+                                            color: context.expense,
                                           ),
                                           const SizedBox(width: 10),
                                           Expanded(
@@ -268,10 +268,10 @@ class _BudgetsScreenState extends ConsumerState<BudgetsScreen> {
     final l10n = AppLocalizations.of(context)!;
     final ratio = b.limit == 0 ? 0.0 : spent / b.limit;
     final color = ratio >= 1
-        ? AppColors.expense
+        ? context.expense
         : ratio >= 0.8
-        ? AppColors.warning
-        : AppColors.income;
+        ? context.warning
+        : context.income;
     final catColor = colorFromHex(c?.colorHex ?? '#9CA3AF');
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
@@ -341,14 +341,14 @@ class _BudgetsScreenState extends ConsumerState<BudgetsScreen> {
                         '${l10n.budgetsOverBy} ',
                         style: AppTextStyles.amount(
                           size: 12,
-                        ).copyWith(color: AppColors.expense),
+                        ).copyWith(color: context.expense),
                       ),
                       CountUpMoney(
                         amount: spent - b.limit,
                         hidden: hidden,
                         style: AppTextStyles.amount(
                           size: 12,
-                        ).copyWith(color: AppColors.expense),
+                        ).copyWith(color: context.expense),
                       ),
                     ] else ...[
                       CountUpMoney(

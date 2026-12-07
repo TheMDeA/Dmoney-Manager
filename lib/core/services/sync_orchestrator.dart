@@ -154,14 +154,18 @@ class SyncOrchestrator {
     if (Zone.current[_exclusiveZoneKey] == true) {
       return action();
     }
-    while (_exclusive != null) {
-      await _exclusive;
-    }
-    final running = _running;
-    if (running != null) {
-      try {
-        await running;
-      } catch (_) {}
+    while (_exclusive != null || _running != null) {
+      final ex = _exclusive;
+      if (ex != null) {
+        await ex;
+        continue;
+      }
+      final running = _running;
+      if (running != null) {
+        try {
+          await running;
+        } catch (_) {}
+      }
     }
     final completer = Completer<void>();
     _exclusive = completer.future;

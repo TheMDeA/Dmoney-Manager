@@ -101,7 +101,7 @@ class TransactionTile extends ConsumerWidget {
               Haptics.medium();
               await deleteTransactionFlow(context, ref, details);
             },
-            backgroundColor: AppColors.lightExpense,
+            backgroundColor: context.expense,
             foregroundColor: Colors.white,
             icon: Icons.delete_outline,
             label: l10n.commonDelete,

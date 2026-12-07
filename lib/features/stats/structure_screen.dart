@@ -74,6 +74,40 @@ class _StructureScreenState extends ConsumerState<StructureScreen> {
   late String _kind;
   int _touched = -1;
 
+  AppDatabase? _streamDb;
+  String? _streamKind;
+  DateTime? _streamFrom;
+  int? _streamAccountId;
+  late Stream<List<Category>> _catsStream;
+  late Stream<List<CategoryStat>> _statsStream;
+
+  void _syncStreams(
+    AppDatabase db,
+    String kind,
+    DateTime from,
+    DateTime to,
+    int? accountId,
+  ) {
+    if (!identical(_streamDb, db)) {
+      _catsStream = db.watchCategories();
+    }
+    if (!identical(_streamDb, db) ||
+        _streamKind != kind ||
+        _streamFrom != from ||
+        _streamAccountId != accountId) {
+      _streamDb = db;
+      _streamKind = kind;
+      _streamFrom = from;
+      _streamAccountId = accountId;
+      _statsStream = db.watchCashCategoryKindStats(
+        kind,
+        from,
+        to,
+        accountId: accountId,
+      );
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -109,6 +143,7 @@ class _StructureScreenState extends ConsumerState<StructureScreen> {
       _month.year,
       _month.month + 1,
     ).subtract(const Duration(seconds: 1));
+    _syncStreams(db, _kind, from, to, accountId);
 
     return Scaffold(
       appBar: AppBar(title: Text(l10n.statsStructure)),
@@ -139,16 +174,11 @@ class _StructureScreenState extends ConsumerState<StructureScreen> {
               // Cash basis: a paylater purchase is unpaid borrowing, so
               // it only counts when an installment is paid. The rows
               // listed in the drill-down are unchanged.
-              stream: db.watchCashCategoryKindStats(
-                _kind,
-                from,
-                to,
-                accountId: accountId,
-              ),
+              stream: _statsStream,
               builder: (context, statSnap) {
                 final stats = statSnap.data ?? const <CategoryStat>[];
                 return StreamBuilder<List<Category>>(
-                  stream: db.watchCategories(),
+                  stream: _catsStream,
                   builder: (context, catSnap) {
                     final cats = {
                       for (final c in (catSnap.data ?? const <Category>[]))
@@ -408,8 +438,8 @@ class _StructureScreenState extends ConsumerState<StructureScreen> {
                             weight: FontWeight.w700,
                           ).copyWith(
                             color: _isIncome
-                                ? AppColors.income
-                                : AppColors.expense,
+                                ? context.income
+                                : context.expense,
                           ),
                     ),
                     const SizedBox(height: 2),

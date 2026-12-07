@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dmoney_manager/l10n/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -18,10 +19,12 @@ import 'state/providers.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await AppPrefs.init();
-  // Date symbols for every locale (needed by DateFormat with an explicit
+  // Date symbols for supported locales (needed by DateFormat with an explicit
   // locale, e.g. weekday names in the goal detail screen). Without this,
   // those calls throw LocaleDataException and the screen goes blank.
-  await initializeDateFormatting();
+  for (final locale in AppLocalizations.supportedLocales) {
+    await initializeDateFormatting(locale.toLanguageTag());
+  }
   // Notifications must never prevent the app from starting.
   try {
     await NotificationService.init();
@@ -71,6 +74,7 @@ Future<void> main() async {
   // 4. Start the sync triggers (launch syncNow + resume / regain /
   //    save-debounce watchers).
   WidgetsBinding.instance.addPostFrameCallback((_) async {
+    unawaited(db.pruneOrphanReceiptFiles());
     var pullSettled = SupabaseAuthService.currentUserId == null;
     // Set when the launch pull's 30 s timeout fires: the timed-out
     // future keeps running detached (Dart futures are not

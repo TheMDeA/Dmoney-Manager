@@ -725,7 +725,7 @@ class _WalletStackState extends ConsumerState<_WalletStack> {
           hidden: hidden,
           style: AppTextStyles.amount(
             size: 23,
-          ).copyWith(color: negative ? AppColors.expense : context.textPrimary),
+          ).copyWith(color: negative ? context.expense : context.textPrimary),
         ),
         const SizedBox(height: 3),
         Text(
@@ -801,7 +801,7 @@ class _WalletStackState extends ConsumerState<_WalletStack> {
           hidden: hidden,
           style: AppTextStyles.amount(
             size: 26,
-          ).copyWith(color: negative ? AppColors.expense : context.textPrimary),
+          ).copyWith(color: negative ? context.expense : context.textPrimary),
         ),
         const SizedBox(height: 4),
         if (last != null)
@@ -969,8 +969,8 @@ class _WalletStackState extends ConsumerState<_WalletStack> {
 
   Color _amountColor(TransactionWithDetails d) {
     return switch (d.transaction.kind) {
-      'expense' => AppColors.expense,
-      'income' => AppColors.income,
+      'expense' => context.expense,
+      'income' => context.income,
       _ => context.textPrimary,
     };
   }

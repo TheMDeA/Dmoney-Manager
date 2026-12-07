@@ -65,12 +65,17 @@ class SyncPhotoService {
     if (await file.exists()) return true;
     final key = photo.remoteKey;
     if (key == null) return false;
+    final tmp = File('${file.path}.tmp');
     try {
       final bytes = await remote.downloadPhoto(key);
       await file.parent.create(recursive: true);
-      await file.writeAsBytes(bytes, flush: true);
+      await tmp.writeAsBytes(bytes, flush: true);
+      await tmp.rename(file.path);
       return true;
     } catch (_) {
+      try {
+        if (await tmp.exists()) await tmp.delete();
+      } catch (_) {}
       return false;
     }
   }

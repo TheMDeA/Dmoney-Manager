@@ -40,13 +40,16 @@ class DetectedSubscription {
 /// Scans income/expense transactions for repeating charges:
 /// same note, stable amount, regular cadence, at least 3 occurrences.
 /// Pure function — feed it [AppDatabase.learnableTransactions].
-List<DetectedSubscription> detectSubscriptions(List<Transaction> txs) {
+List<DetectedSubscription> detectSubscriptions(
+  List<Transaction> txs, {
+  DateTime? now,
+}) {
   final groups = <String, List<Transaction>>{};
   for (final t in txs) {
     if (t.kind != 'expense') continue;
     final note = t.note.trim();
     if (note.isEmpty) continue;
-    // Transfers, debt movements and already-ruled occurrences can't be
+    // Exclude payments tied to debts or already managed by recurring
     // subscriptions.
     if (t.debtId != null ||
         t.debtPaymentId != null ||
@@ -93,6 +96,12 @@ List<DetectedSubscription> detectSubscriptions(List<Transaction> txs) {
     }
 
     final last = list.last;
+    if (now != null) {
+      final daysSinceLast = now.difference(last.date).inHours / 24.0;
+      final cutoff = medianGap * 1.5 < 14.0 ? 14.0 : medianGap * 1.5;
+      if (daysSinceLast > cutoff) continue;
+    }
+
     out.add(DetectedSubscription(
       note: last.note.trim(),
       amount: medianAmount,

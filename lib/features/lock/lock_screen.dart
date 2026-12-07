@@ -107,58 +107,80 @@ class _LockScreenState extends ConsumerState<LockScreen>
     final accent = context.accent;
     return Scaffold(
       body: SafeArea(
-        child: Column(
-          children: [
-            const SizedBox(height: 64),
-            Text(l10n.lockEnterPassword, style: AppTextStyles.displaySection),
-            const SizedBox(height: 32),
-            // The dot row wiggles side-to-side on a wrong entry.
-            AnimatedBuilder(
-              animation: _shake,
-              builder: (context, child) {
-                final t = _shake.value;
-                // Two side-to-side oscillations with linear decay.
-                final dx = 14 * sin(t * 4 * pi) * (1 - t);
-                return Transform.translate(
-                  offset: Offset(dx, 0),
-                  child: child,
-                );
-              },
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  for (var i = 0; i < 4; i++)
-                    Container(
-                      margin: const EdgeInsets.symmetric(horizontal: 12),
-                      width: 22,
-                      height: 22,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: i < _pin.length ? accent : Colors.transparent,
-                        border: Border.all(
-                          color: accent.withValues(alpha: 0.4),
-                          width: 2,
+        child: LayoutBuilder(
+          builder: (context, constraints) => SingleChildScrollView(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: constraints.maxHeight),
+              child: IntrinsicHeight(
+                child: Column(
+                  children: [
+                    const SizedBox(height: 64),
+                    Text(
+                      l10n.lockEnterPassword,
+                      style: AppTextStyles.displaySection,
+                    ),
+                    const SizedBox(height: 32),
+                    // The dot row wiggles side-to-side on a wrong entry.
+                    AnimatedBuilder(
+                      animation: _shake,
+                      builder: (context, child) {
+                        final t = _shake.value;
+                        // Two side-to-side oscillations with linear decay.
+                        final dx = 14 * sin(t * 4 * pi) * (1 - t);
+                        return Transform.translate(
+                          offset: Offset(dx, 0),
+                          child: child,
+                        );
+                      },
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          for (var i = 0; i < 4; i++)
+                            Container(
+                              margin:
+                                  const EdgeInsets.symmetric(horizontal: 12),
+                              width: 22,
+                              height: 22,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: i < _pin.length
+                                    ? accent
+                                    : Colors.transparent,
+                                border: Border.all(
+                                  color: accent.withValues(alpha: 0.4),
+                                  width: 2,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 48),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(40),
+                      onTap: _biometric,
+                      child: Container(
+                        width: 80,
+                        height: 80,
+                        decoration: BoxDecoration(
+                          color: accent,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          Icons.fingerprint,
+                          color: onAccent(accent),
+                          size: 40,
                         ),
                       ),
                     ),
-                ],
+                    const Spacer(),
+                    _keypad(accent),
+                    const SizedBox(height: 24),
+                  ],
+                ),
               ),
             ),
-            const SizedBox(height: 48),
-            InkWell(
-              borderRadius: BorderRadius.circular(40),
-              onTap: _biometric,
-              child: Container(
-                width: 80,
-                height: 80,
-                decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
-                child: Icon(Icons.fingerprint, color: onAccent(accent), size: 40),
-              ),
-            ),
-            const Spacer(),
-            _keypad(accent),
-            const SizedBox(height: 24),
-          ],
+          ),
         ),
       ),
     );

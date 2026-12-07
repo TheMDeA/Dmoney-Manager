@@ -27,14 +27,24 @@ class QuickAdd {
       }
     });
     // Cold start: the intent arrived before Flutter was up.
-    _channel.invokeMethod<String>('takePendingAction').then((action) {
-      if (action != null) _handle(ref, action);
-    });
+    _channel
+        .invokeMethod<String>('takePendingAction')
+        .then((action) {
+          if (action != null) _handle(ref, action);
+        })
+        .catchError((_) {});
   }
+
+  /// Detaches the channel handler when [QuickAddListener] unmounts so a
+  /// stale [WidgetRef] is never retained.
+  static void unbind() => _channel.setMethodCallHandler(null);
 
   static void _handle(WidgetRef ref, String? action) {
     final kind = (action == 'expense' || action == 'income') ? action : null;
     if (kind == null) return;
+    if (ref.read(onboardingRestoringProvider)) return;
+    final accounts = ref.read(accountsStreamProvider).asData?.value;
+    if (accounts == null || accounts.isEmpty) return;
     final locked = ref.read(lockEnabledProvider) && ref.read(lockedProvider);
     if (locked) {
       // Don't open the sheet over the lock screen; deliver after unlock.
@@ -80,6 +90,12 @@ class _QuickAddListenerState extends ConsumerState<QuickAddListener> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) QuickAdd.bind(ref);
     });
+  }
+
+  @override
+  void dispose() {
+    QuickAdd.unbind();
+    super.dispose();
   }
 
   @override

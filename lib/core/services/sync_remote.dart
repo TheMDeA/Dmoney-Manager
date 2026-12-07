@@ -177,8 +177,19 @@ class SyncFatalException implements Exception {
   String toString() => 'SyncFatalException: $message';
 }
 
+/// Optional capability for remotes that support cursor-based keyset pagination
+/// over `(server_updated_at, sync_id)` without offset drift.
+abstract interface class KeysetSyncRemote {
+  Future<List<Map<String, dynamic>>> pullKeyset(
+    String table, {
+    String? afterUpdatedAt,
+    String? afterSyncId,
+    required int limit,
+  });
+}
+
 /// The real remote, over the Supabase REST client.
-class SupabaseSyncRemote implements SyncRemote {
+class SupabaseSyncRemote implements SyncRemote, KeysetSyncRemote {
   SupabaseSyncRemote([SupabaseClient? client, Duration? requestTimeout])
     : _client = client ?? Supabase.instance.client,
       _requestTimeout = requestTimeout ?? _defaultRequestTimeout;
@@ -248,6 +259,37 @@ class SupabaseSyncRemote implements SyncRemote {
           .order('server_updated_at', ascending: true)
           .order('sync_id', ascending: true)
           .range(offset, offset + limit - 1),
+    );
+    return List<Map<String, dynamic>>.from(data);
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> pullKeyset(
+    String table, {
+    String? afterUpdatedAt,
+    String? afterSyncId,
+    required int limit,
+  }) async {
+    var query = _client.from(table).select();
+    if (afterUpdatedAt != null) {
+      final ts = DateTime.tryParse(afterUpdatedAt)?.toUtc().toIso8601String() ??
+          afterUpdatedAt;
+      if (afterSyncId != null) {
+        final escapedId =
+            afterSyncId.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
+        query = query.or(
+          'server_updated_at.gt.$ts,'
+          'and(server_updated_at.eq.$ts,sync_id.gt."$escapedId")',
+        );
+      } else {
+        query = query.gt('server_updated_at', ts);
+      }
+    }
+    final data = await _guard(
+      () => query
+          .order('server_updated_at', ascending: true)
+          .order('sync_id', ascending: true)
+          .limit(limit),
     );
     return List<Map<String, dynamic>>.from(data);
   }

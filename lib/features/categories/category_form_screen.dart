@@ -288,8 +288,8 @@ class _CategoryFormScreenState
                       ),
                     ),
                     IconButton(
-                      icon: const Icon(Icons.delete_outline,
-                          size: 20, color: AppColors.expense),
+                      icon: Icon(Icons.delete_outline,
+                          size: 20, color: context.expense),
                       onPressed: () => _confirmDeleteSub(db, s, l10n),
                     ),
                   ],

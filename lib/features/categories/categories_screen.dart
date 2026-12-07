@@ -207,7 +207,7 @@ class _CategoriesScreenState extends ConsumerState<CategoriesScreen> {
               Navigator.pop(context, true);
             },
             style:
-                FilledButton.styleFrom(backgroundColor: AppColors.expense),
+                FilledButton.styleFrom(backgroundColor: context.expense),
             child: Text(l10n.commonDelete)),
         ],
       ),

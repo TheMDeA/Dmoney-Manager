@@ -8,6 +8,7 @@ import '../../core/widgets/app_page_route.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../core/theme/app_accents.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text_styles.dart';
 import '../../core/utils/category_icons.dart';
@@ -235,12 +236,12 @@ class _WalletDetailScreenState extends ConsumerState<WalletDetailScreen> {
               fontSize: 28,
               color: wallet.kind == 'paylater'
                   ? (wallet.balance < 0
-                        ? AppColors.expense
+                        ? context.expense
                         : wallet.balance > 0
-                        ? AppColors.income
+                        ? context.income
                         : context.textPrimary)
                   : (wallet.balance < 0
-                        ? AppColors.expense
+                        ? context.expense
                         : context.textPrimary),
             ),
           ),
@@ -253,8 +254,8 @@ class _WalletDetailScreenState extends ConsumerState<WalletDetailScreen> {
                 AdjustBalanceSheet.show(context, wallet);
               },
               style: FilledButton.styleFrom(
-                backgroundColor: AppColors.brandBlue,
-                foregroundColor: Colors.white,
+                backgroundColor: context.accent,
+                foregroundColor: onAccent(context.accent),
                 padding: const EdgeInsets.symmetric(vertical: 14),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(28),
@@ -279,13 +280,13 @@ class _WalletDetailScreenState extends ConsumerState<WalletDetailScreen> {
           _statRow(
             l10n.walletIncome,
             l10n.walletTransactionCount(income.length),
-            AppColors.brandBlue,
+            context.accent,
             () => _openTransactions(context, wallet, 'income'),
           ),
           _statRow(
             l10n.walletExpense,
             l10n.walletTransactionCount(expense.length),
-            AppColors.expense,
+            context.expense,
             () => _openTransactions(context, wallet, 'expense'),
           ),
           _statRow(
@@ -427,21 +428,21 @@ class _WalletDetailScreenState extends ConsumerState<WalletDetailScreen> {
                 annualRatePct: rate,
               ),
             ),
-            AppColors.income,
+            context.income,
             null,
           ),
         if (actuals != null)
           _statRow(
             l10n.walletInterestYearActual,
             m(actuals.year),
-            AppColors.income,
+            context.income,
             null,
           ),
         if (actuals != null)
           _statRow(
             l10n.walletInterestTotalActual,
             m(actuals.total),
-            AppColors.income,
+            context.income,
             null,
           ),
         if (rate != null) ...[
@@ -515,12 +516,12 @@ class _WalletDetailScreenState extends ConsumerState<WalletDetailScreen> {
                     LineChartBarData(
                       spots: spots,
                       isCurved: true,
-                      color: AppColors.income,
+                      color: context.income,
                       barWidth: 3,
                       dotData: const FlDotData(show: false),
                       belowBarData: BarAreaData(
                         show: true,
-                        color: AppColors.income.withValues(alpha: 0.12),
+                        color: context.income.withValues(alpha: 0.12),
                       ),
                     ),
                   ],
@@ -609,7 +610,7 @@ class _WalletDetailScreenState extends ConsumerState<WalletDetailScreen> {
                   ? maskMoneyText(formatSignedMoney(total, isIncome: isIncome))
                   : formatSignedMoney(total, isIncome: isIncome),
               style: AppTextStyles.amount(size: 15).copyWith(
-                color: isIncome ? AppColors.income : AppColors.expense,
+                color: isIncome ? context.income : context.expense,
               ),
             ),
           ],
@@ -723,7 +724,7 @@ class _WalletDetailScreenState extends ConsumerState<WalletDetailScreen> {
               Haptics.medium();
               Navigator.pop(context, true);
             },
-            style: FilledButton.styleFrom(backgroundColor: AppColors.expense),
+            style: FilledButton.styleFrom(backgroundColor: context.expense),
             child: Text(l10n.commonDelete),
           ),
         ],

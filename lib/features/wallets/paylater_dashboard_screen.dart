@@ -580,7 +580,7 @@ class _PaylaterDashboardScreenState
                   Text(
                     l10n.paylaterComplete,
                     style: TextStyle(
-                      color: AppColors.income,
+                      color: context.income,
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
                     ),

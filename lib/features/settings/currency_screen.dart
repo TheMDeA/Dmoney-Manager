@@ -35,8 +35,13 @@ class _CurrencyScreenState extends ConsumerState<CurrencyScreen> {
           GlassCard(
             child: Row(
               children: [
-                Icon(Icons.info_outline,
-                    color: AppColors.violet, size: 28),
+                Icon(
+                  Icons.info_outline,
+                  color: Theme.of(context).brightness == Brightness.dark
+                      ? AppColors.violet
+                      : lightPrimary(AppColors.violet),
+                  size: 28,
+                ),
                 SizedBox(width: 12),
                 Expanded(
                   child: Text(

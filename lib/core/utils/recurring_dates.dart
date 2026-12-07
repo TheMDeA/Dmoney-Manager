@@ -8,7 +8,15 @@
 
 /// Advances [date] by one [frequency] step: daily, weekly, monthly, yearly.
 /// Unknown frequencies fall back to a 30-day step (matching legacy data).
-DateTime advanceRecurringDate(DateTime date, String frequency) {
+/// When [anchorDay] is provided, monthly and yearly steps clamp against the
+/// original anchor day (e.g. 31) so short months like February don't
+/// permanently drift future runs down to the 28th.
+DateTime advanceRecurringDate(
+  DateTime date,
+  String frequency, {
+  int? anchorDay,
+}) {
+  final targetDay = anchorDay ?? date.day;
   switch (frequency) {
     case 'daily':
       return date.add(const Duration(days: 1));
@@ -17,11 +25,16 @@ DateTime advanceRecurringDate(DateTime date, String frequency) {
     case 'monthly': {
       final year = date.month == 12 ? date.year + 1 : date.year;
       final month = date.month == 12 ? 1 : date.month + 1;
-      return _withClampedDay(year, month, date.day, date.hour, date.minute);
+      return _withClampedDay(year, month, targetDay, date.hour, date.minute);
     }
     case 'yearly':
       return _withClampedDay(
-          date.year + 1, date.month, date.day, date.hour, date.minute);
+        date.year + 1,
+        date.month,
+        targetDay,
+        date.hour,
+        date.minute,
+      );
     default:
       return date.add(const Duration(days: 30));
   }

@@ -122,7 +122,7 @@ class _AdjustBalanceSheetState extends ConsumerState<AdjustBalanceSheet> {
     final hidden = ref.watch(balanceHiddenProvider);
     final diffColor = diff == 0
         ? context.textMuted
-        : (diff > 0 ? AppColors.income : AppColors.expense);
+        : (diff > 0 ? context.income : context.expense);
     return FormSheet(
       title: l10n.walletAdjustTitle,
       actionLabel: l10n.commonDone,

@@ -110,7 +110,10 @@ class DriveBackupService {
   /// fails, the Backup screen offers a reconnect. Safe to call
   /// repeatedly.
   Future<void> init() {
-    return _initFuture ??= _init();
+    return _initFuture ??= _init().catchError((Object e, StackTrace st) {
+      _initFuture = null;
+      Error.throwWithStackTrace(e, st);
+    });
   }
 
   Future<void> _init() async {
@@ -230,18 +233,17 @@ class DriveBackupService {
     // Never run while a manual backup or a restore is in progress:
     // the auto-backup could otherwise list the receipts folder
     // mid-swap and upload a zip whose database and receipts come
-    // from different sides of the restore. createBackup's own guard
-    // closes the check-then-act window below.
+    // from different sides of the restore.
     if (BackupService.isBusy) return;
     final last = _lastAutoAt;
     if (last != null &&
         DateTime.now().difference(last) < const Duration(seconds: 60)) {
       return;
     }
+    _autoRunning = true;
     try {
       await init();
       if (!await autoBackupEnabled() || !isSignedIn) return;
-      _autoRunning = true;
       await backUpAuto(db);
       _lastAutoAt = DateTime.now();
     } catch (_) {
@@ -374,8 +376,7 @@ class DriveBackupService {
     bool prompt = false,
   }) async {
     final headers = await _headers(promptIfNecessary: prompt);
-    final bytes = await file.readAsBytes();
-    final total = bytes.length;
+    final total = await file.length();
     final uploadFailed = localizedOrFallback(
         (l) => l.backupDriveUploadFailed, 'Upload failed');
 
@@ -415,57 +416,65 @@ class DriveBackupService {
       throw DriveException(_errorMessage(response, uploadFailed));
     }
 
-    var offset = 0;
-    var resumedOnce = false;
-    while (offset < total) {
-      final end = min(offset + resumableChunkSize, total) - 1;
-      http.Response response;
-      try {
-        response = await http
-            .put(
-              session,
-              headers: {
-                ...headers,
-                'Content-Range': 'bytes $offset-$end/$total',
-              },
-              body: bytes.sublist(offset, end + 1),
-            )
-            .timeout(_httpTimeout);
-      } catch (_) {
-        // The chunk may or may not have landed: ask the server what
-        // it holds, then retry from there — once.
-        if (resumedOnce) throw DriveException(uploadFailed);
+    final raf = await file.open(mode: FileMode.read);
+    try {
+      var offset = 0;
+      var resumedOnce = false;
+      while (offset < total) {
+        final end = min(offset + resumableChunkSize, total) - 1;
+        final chunkLen = end - offset + 1;
+        await raf.setPosition(offset);
+        final chunk = await raf.read(chunkLen);
+        http.Response response;
+        try {
+          response = await http
+              .put(
+                session,
+                headers: {
+                  ...headers,
+                  'Content-Range': 'bytes $offset-$end/$total',
+                },
+                body: chunk,
+              )
+              .timeout(_httpTimeout);
+        } catch (_) {
+          // The chunk may or may not have landed: ask the server what
+          // it holds, then retry from there — once.
+          if (resumedOnce) throw DriveException(uploadFailed);
+          final resumed = await _queryResumeOffset(session, headers, total);
+          if (resumed.completed != null) return resumed.completed!;
+          offset = resumed.offset;
+          resumedOnce = true;
+          continue;
+        }
+        if (response.statusCode == 200 || response.statusCode == 201) {
+          return DriveBackup.fromJson(
+              jsonDecode(response.body) as Map<String, dynamic>);
+        }
+        if (response.statusCode == 308) {
+          final serverOffset =
+              resumeOffsetFromRangeHeader(response.headers['range']);
+          offset = serverOffset > offset ? serverOffset : end + 1;
+          continue;
+        }
+        // HTTP error on this chunk: same one-shot resume as a network
+        // failure.
+        if (resumedOnce) {
+          throw DriveException(_errorMessage(response, uploadFailed));
+        }
         final resumed = await _queryResumeOffset(session, headers, total);
         if (resumed.completed != null) return resumed.completed!;
         offset = resumed.offset;
         resumedOnce = true;
-        continue;
       }
-      if (response.statusCode == 200 || response.statusCode == 201) {
-        return DriveBackup.fromJson(
-            jsonDecode(response.body) as Map<String, dynamic>);
-      }
-      if (response.statusCode == 308) {
-        final serverOffset =
-            resumeOffsetFromRangeHeader(response.headers['range']);
-        offset = serverOffset > offset ? serverOffset : end + 1;
-        continue;
-      }
-      // HTTP error on this chunk: same one-shot resume as a network
-      // failure.
-      if (resumedOnce) {
-        throw DriveException(_errorMessage(response, uploadFailed));
-      }
+      // The final chunk answers 200/201; reaching here means the server
+      // holds every byte but never said so — confirm via a status query.
       final resumed = await _queryResumeOffset(session, headers, total);
       if (resumed.completed != null) return resumed.completed!;
-      offset = resumed.offset;
-      resumedOnce = true;
+      throw DriveException(uploadFailed);
+    } finally {
+      await raf.close();
     }
-    // The final chunk answers 200/201; reaching here means the server
-    // holds every byte but never said so — confirm via a status query.
-    final resumed = await _queryResumeOffset(session, headers, total);
-    if (resumed.completed != null) return resumed.completed!;
-    throw DriveException(uploadFailed);
   }
 
   /// Asks the server how much of the resumable upload it holds.

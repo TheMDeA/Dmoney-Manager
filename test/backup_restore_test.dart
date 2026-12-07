@@ -237,6 +237,7 @@ void main() {
         final dbPath = '${root.path}/v16.sqlite';
         await File(dbPath).writeAsBytes(f.content as List<int>);
         final raw = sqlite3.sqlite3.open(dbPath);
+        raw.execute('DROP INDEX IF EXISTS idx_transactions_plan');
         raw.execute('ALTER TABLE transactions DROP COLUMN plan_id');
         raw.close();
         files[f.name] = await File(dbPath).readAsBytes();

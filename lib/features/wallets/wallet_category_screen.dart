@@ -98,8 +98,8 @@ class WalletCategoryScreen extends ConsumerWidget {
                           style:
                               AppTextStyles.amount(size: 17).copyWith(
                             color: isIncome
-                                ? AppColors.income
-                                : AppColors.expense,
+                                ? context.income
+                                : context.expense,
                             fontWeight: FontWeight.w700,
                           ),
                         ),

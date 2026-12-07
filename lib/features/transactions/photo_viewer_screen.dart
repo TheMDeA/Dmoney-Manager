@@ -31,6 +31,17 @@ class _PhotoViewerScreenState extends ConsumerState<PhotoViewerScreen> {
   late final PageController _pageController;
   int _index = 0;
 
+  AppDatabase? _streamDb;
+  int? _streamTxId;
+  late Stream<List<TransactionPhoto>> _photosStream;
+
+  void _syncStream(AppDatabase db) {
+    if (identical(_streamDb, db) && _streamTxId == widget.transactionId) return;
+    _streamDb = db;
+    _streamTxId = widget.transactionId;
+    _photosStream = db.watchPhotos(widget.transactionId);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -48,57 +59,27 @@ class _PhotoViewerScreenState extends ConsumerState<PhotoViewerScreen> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final db = ref.watch(databaseProvider);
-    return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(
-        backgroundColor: Colors.black,
-        foregroundColor: Colors.white,
-        title: StreamBuilder<List<TransactionPhoto>>(
-          stream: db.watchPhotos(widget.transactionId),
-          builder: (context, snap) {
-            final photos = snap.data ?? const <TransactionPhoto>[];
-            if (photos.isEmpty) return Text(l10n.txPhotos);
-            final i = _index.clamp(0, photos.length - 1);
-            return Text('${i + 1} / ${photos.length}');
-          },
-        ),
-        actions: [
-          StreamBuilder<List<TransactionPhoto>>(
-            stream: db.watchPhotos(widget.transactionId),
-            builder: (context, snap) {
-              final photos = snap.data ?? const <TransactionPhoto>[];
-              if (photos.isEmpty) return const SizedBox.shrink();
-              final i = _index.clamp(0, photos.length - 1);
-              return IconButton(
-                tooltip: l10n.txDeletePhoto,
-                icon: const Icon(Icons.delete_outline),
-                onPressed: () {
-                  Haptics.select();
-                  _confirmDelete(context, db, photos[i]);
-                },
-              );
-            },
-          ),
-        ],
-      ),
-      body: StreamBuilder<List<TransactionPhoto>>(
-        stream: db.watchPhotos(widget.transactionId),
-        builder: (context, snap) {
-          if (!snap.hasData) {
-            // Stream hasn't emitted yet — don't confuse "loading"
-            // with "empty", or the viewer would pop itself on open.
-            return const Center(
-              child: CircularProgressIndicator(),
-            );
-          }
-          final photos = snap.data!;
-          if (photos.isEmpty) {
-            // All photos deleted — close the viewer on the next frame.
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted && Navigator.canPop(context)) Navigator.pop(context);
-            });
-            return const SizedBox.shrink();
-          }
+    _syncStream(db);
+    return StreamBuilder<List<TransactionPhoto>>(
+      stream: _photosStream,
+      builder: (context, snap) {
+        final photos = snap.data;
+        final safePhotos = photos ?? const <TransactionPhoto>[];
+        final currentIndex =
+            safePhotos.isEmpty ? 0 : _index.clamp(0, safePhotos.length - 1);
+
+        Widget body;
+        if (photos == null) {
+          // Stream hasn't emitted yet — don't confuse "loading"
+          // with "empty", or the viewer would pop itself on open.
+          body = const Center(child: CircularProgressIndicator());
+        } else if (photos.isEmpty) {
+          // All photos deleted — close the viewer on the next frame.
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && Navigator.canPop(context)) Navigator.pop(context);
+          });
+          body = const SizedBox.shrink();
+        } else {
           if (_index >= photos.length) {
             _index = photos.length - 1;
             WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -107,7 +88,7 @@ class _PhotoViewerScreenState extends ConsumerState<PhotoViewerScreen> {
               }
             });
           }
-          return PageView.builder(
+          body = PageView.builder(
             controller: _pageController,
             itemCount: photos.length,
             onPageChanged: (i) => setState(() => _index = i),
@@ -119,8 +100,31 @@ class _PhotoViewerScreenState extends ConsumerState<PhotoViewerScreen> {
               ),
             ),
           );
-        },
-      ),
+        }
+
+        return Scaffold(
+          backgroundColor: Colors.black,
+          appBar: AppBar(
+            backgroundColor: Colors.black,
+            foregroundColor: Colors.white,
+            title: safePhotos.isEmpty
+                ? Text(l10n.txPhotos)
+                : Text('${currentIndex + 1} / ${safePhotos.length}'),
+            actions: [
+              if (safePhotos.isNotEmpty)
+                IconButton(
+                  tooltip: l10n.txDeletePhoto,
+                  icon: const Icon(Icons.delete_outline),
+                  onPressed: () {
+                    Haptics.select();
+                    _confirmDelete(context, db, safePhotos[currentIndex]);
+                  },
+                ),
+            ],
+          ),
+          body: body,
+        );
+      },
     );
   }
 
@@ -146,7 +150,7 @@ class _PhotoViewerScreenState extends ConsumerState<PhotoViewerScreen> {
               Navigator.pop(context, true);
             },
             style: FilledButton.styleFrom(
-              backgroundColor: AppColors.expense,
+              backgroundColor: context.expense,
             ),
             child: Text(l10n.commonDelete),
           ),

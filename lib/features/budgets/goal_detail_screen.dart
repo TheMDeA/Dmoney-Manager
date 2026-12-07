@@ -377,7 +377,7 @@ class _GoalDetailScreenState extends ConsumerState<GoalDetailScreen> {
                     Navigator.pop(context, true);
                   },
                   style: FilledButton.styleFrom(
-                      backgroundColor: AppColors.lightExpense),
+                      backgroundColor: context.expense),
                   child: Text(l10n.commonDelete),
                 ),
               ],
@@ -517,7 +517,7 @@ class _GoalDetailScreenState extends ConsumerState<GoalDetailScreen> {
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         border: Border.all(
-                          color: AppColors.income.withValues(alpha: 0.5),
+                          color: context.income.withValues(alpha: 0.5),
                           width: 3,
                         ),
                       ),
@@ -532,9 +532,9 @@ class _GoalDetailScreenState extends ConsumerState<GoalDetailScreen> {
                     child: Container(
                       width: 96,
                       height: 96,
-                      decoration: const BoxDecoration(
+                      decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: AppColors.income,
+                        color: context.income,
                       ),
                       child: const Icon(Icons.emoji_events_outlined,
                           color: Colors.white, size: 48),
@@ -592,7 +592,7 @@ class _GoalDetailScreenState extends ConsumerState<GoalDetailScreen> {
                 Navigator.pop(context, true);
               },
               style:
-                  FilledButton.styleFrom(backgroundColor: AppColors.expense),
+                  FilledButton.styleFrom(backgroundColor: context.expense),
               child: Text(l10n.commonDelete),
             ),
           ],

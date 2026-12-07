@@ -83,7 +83,7 @@ Future<void> deleteTransactionFlow(
             Haptics.medium();
             Navigator.pop(context, true);
           },
-          style: FilledButton.styleFrom(backgroundColor: AppColors.expense),
+          style: FilledButton.styleFrom(backgroundColor: context.expense),
           child: Text(l10n.commonDelete),
         ),
       ],

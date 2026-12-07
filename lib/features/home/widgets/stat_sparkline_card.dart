@@ -28,7 +28,7 @@ class StatSparklineCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = isIncome ? AppColors.income : AppColors.expense;
+    final color = isIncome ? context.income : context.expense;
     final spots = [
       for (var i = 0; i < dailyTotals.length; i++)
         FlSpot(i.toDouble(), dailyTotals[i]),

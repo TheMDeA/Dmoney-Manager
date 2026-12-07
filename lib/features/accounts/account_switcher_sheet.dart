@@ -304,10 +304,10 @@ class _AccountSwitcherSheetState extends ConsumerState<_AccountSwitcherSheet> {
               },
             ),
             ListTile(
-              leading: Icon(Icons.delete_outline, color: AppColors.expense),
+              leading: Icon(Icons.delete_outline, color: context.expense),
               title: Text(
                 l10n.accountManageDelete,
-                style: TextStyle(color: AppColors.expense),
+                style: TextStyle(color: context.expense),
               ),
               onTap: () {
                 Navigator.of(context).pop();
@@ -579,7 +579,7 @@ class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
           child: Text(l10n.commonCancel),
         ),
         FilledButton(
-          style: FilledButton.styleFrom(backgroundColor: AppColors.expense),
+          style: FilledButton.styleFrom(backgroundColor: context.expense),
           onPressed: () => Navigator.of(context).pop(_destinationId),
           child: Text(l10n.commonDelete),
         ),

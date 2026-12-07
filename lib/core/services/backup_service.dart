@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
 import 'package:drift/drift.dart';
@@ -31,6 +32,29 @@ class BackupException implements Exception {
 class BackupService {
   static const _appId = 'dmoney_manager';
   static const _formatVersion = 1;
+  static const _maxRestoreExtractBytes = 512 * 1024 * 1024;
+
+  /// Keys that describe THIS device, not user data. Scrubbed on
+  /// export and ignored on restore so backups never carry local secrets
+  /// or device sync/lock state.
+  static const _localOnlyPrefKeys = {
+    'drive_account_email',
+    'drive_last_backup_at',
+    'drive_auto_backup',
+    'pinHash',
+    'lockEnabled',
+    'syncDeviceId',
+    'syncPrefsUpdatedAt',
+    'syncAccountIds',
+    'syncInitialPushTotal',
+    'syncInitialPushSeeded',
+    'syncLastError',
+    'syncFailureMode',
+    'syncPhotosOnMobileData',
+    'syncLastOwnerId',
+    'lastWalletId',
+    'recentSearches',
+  };
 
   /// In-process guard so a backup, a restore, and a Drive auto-backup
   /// can never run at the same time: they share the temp snapshot
@@ -114,50 +138,69 @@ class BackupService {
     // A consistent snapshot while the database stays open.
     final snapshotPath = '${tmp.path}/dmoney_snapshot_$runId.sqlite';
     final snapshotFile = File(snapshotPath);
-    await db.customStatement("VACUUM INTO '${_escape(snapshotPath)}'");
+    try {
+      await db.customStatement("VACUUM INTO '${_escape(snapshotPath)}'");
 
-    final archive = Archive();
-    final dbBytes = await snapshotFile.readAsBytes();
-    archive.addFile(ArchiveFile('database.sqlite', dbBytes.length, dbBytes));
+      final manifest = jsonEncode({
+        'app': _appId,
+        'format': _formatVersion,
+        'schemaVersion': db.schemaVersion,
+        'createdAt': DateTime.now().toIso8601String(),
+      });
+      final manifestBytes = utf8.encode(manifest);
 
-    final manifest = jsonEncode({
-      'app': _appId,
-      'format': _formatVersion,
-      'schemaVersion': db.schemaVersion,
-      'createdAt': DateTime.now().toIso8601String(),
-    });
-    final manifestBytes = utf8.encode(manifest);
-    archive.addFile(
-      ArchiveFile('manifest.json', manifestBytes.length, manifestBytes),
-    );
-
-    // Receipt photos.
-    final docs = await getApplicationDocumentsDirectory();
-    final receipts = Directory('${docs.path}/receipts');
-    if (await receipts.exists()) {
-      await for (final entity in receipts.list(recursive: true)) {
-        if (entity is File) {
-          final rel = entity.path.substring(receipts.path.length + 1);
-          final bytes = await entity.readAsBytes();
-          archive.addFile(ArchiveFile('receipts/$rel', bytes.length, bytes));
+      // Receipt photos (streamed from disk inside the backup isolate).
+      final receiptEntries = <(String, String)>[];
+      final docs = await getApplicationDocumentsDirectory();
+      final receipts = Directory('${docs.path}/receipts');
+      if (await receipts.exists()) {
+        await for (final entity in receipts.list(recursive: true)) {
+          if (entity is File) {
+            final rel = entity.path
+                .substring(receipts.path.length + 1)
+                .replaceAll('\\', '/');
+            receiptEntries.add((entity.path, 'receipts/$rel'));
+          }
         }
       }
-    }
 
-    // App preferences (currency, theme, name, ...).
-    final prefs = await SharedPreferences.getInstance();
-    final prefsMap = <String, Object?>{};
-    for (final key in prefs.getKeys()) {
-      prefsMap[key] = prefs.get(key);
-    }
-    final prefsBytes = utf8.encode(jsonEncode(prefsMap));
-    archive.addFile(ArchiveFile('prefs.json', prefsBytes.length, prefsBytes));
+      // App preferences (currency, theme, name, ...), scrubbing
+      // device-local secrets and sync/lock state.
+      final prefs = await SharedPreferences.getInstance();
+      final prefsMap = <String, Object?>{};
+      for (final key in prefs.getKeys()) {
+        if (_localOnlyPrefKeys.contains(key)) continue;
+        prefsMap[key] = prefs.get(key);
+      }
+      final prefsBytes = utf8.encode(jsonEncode(prefsMap));
 
-    final zipBytes = ZipEncoder().encode(archive)!;
-    final out = File('${tmp.path}/dmoney-backup-$stamp-$runId.zip');
-    await out.writeAsBytes(zipBytes);
-    await snapshotFile.delete();
-    return out;
+      final outPath = '${tmp.path}/dmoney-backup-$stamp-$runId.zip';
+      await Isolate.run(() async {
+        final encoder = ZipFileEncoder();
+        encoder.create(outPath);
+        try {
+          await encoder.addFile(File(snapshotPath), 'database.sqlite');
+          encoder.addArchiveFile(
+            ArchiveFile('manifest.json', manifestBytes.length, manifestBytes),
+          );
+          for (final (srcPath, arcPath) in receiptEntries) {
+            await encoder.addFile(File(srcPath), arcPath);
+          }
+          encoder.addArchiveFile(
+            ArchiveFile('prefs.json', prefsBytes.length, prefsBytes),
+          );
+        } finally {
+          await encoder.close();
+        }
+      });
+      return File(outPath);
+    } finally {
+      if (await snapshotFile.exists()) {
+        try {
+          await snapshotFile.delete();
+        } catch (_) {}
+      }
+    }
   }
 
   /// Restores [zipFile] into the live database, replacing all current
@@ -187,25 +230,69 @@ class BackupService {
     try {
       await workDir.create(recursive: true);
 
-      final archive = ZipDecoder().decodeBytes(await zipFile.readAsBytes());
-      for (final entry in archive) {
-        if (!entry.isFile) continue;
-        // Zip-slip: a crafted entry must never write outside the
-        // restore work directory. Real backups never contain such
-        // names, so reject the file outright.
-        final rel = entry.name.replaceAll('\\', '/');
-        if (rel.startsWith('/') || rel.split('/').contains('..')) {
-          throw BackupException(
-            localizedOrFallback(
-              (l) => l.backupNotDmoneyFile,
-              'Not a Dmoney Manager backup file.',
-            ),
-          );
+      final notDmoneyMsg = localizedOrFallback(
+        (l) => l.backupNotDmoneyFile,
+        'Not a Dmoney Manager backup file.',
+      );
+      final zipPath = zipFile.path;
+      final workDirPath = workDir.path;
+      const maxBytes = _maxRestoreExtractBytes;
+      await Isolate.run(() {
+        final input = InputFileStream(zipPath);
+        try {
+          final Archive archive;
+          try {
+            archive = ZipDecoder().decodeBuffer(input);
+          } on BackupException {
+            rethrow;
+          } catch (_) {
+            throw BackupException(notDmoneyMsg);
+          }
+          var totalBytes = 0;
+          final normalizedRoot = Directory(workDirPath).absolute.path;
+          final rootPrefix =
+              normalizedRoot.endsWith('/') ? normalizedRoot : '$normalizedRoot/';
+          for (final entry in archive) {
+            if (entry.isSymbolicLink) {
+              throw BackupException(notDmoneyMsg);
+            }
+            if (!entry.isFile) continue;
+            // Zip-slip: a crafted entry must never write outside the
+            // restore work directory. Real backups never contain such
+            // names, so reject the file outright.
+            final rel = entry.name.replaceAll('\\', '/');
+            final segments = rel.split('/');
+            if (rel.isEmpty ||
+                rel.startsWith('/') ||
+                segments.contains('..') ||
+                segments.any((s) => s.isEmpty) ||
+                segments.first.contains(':')) {
+              throw BackupException(notDmoneyMsg);
+            }
+            if (entry.size < 0 || totalBytes + entry.size > maxBytes) {
+              throw BackupException(notDmoneyMsg);
+            }
+            final out = File('$normalizedRoot/$rel');
+            if (!out.absolute.path.startsWith(rootPrefix)) {
+              throw BackupException(notDmoneyMsg);
+            }
+            out.parent.createSync(recursive: true);
+            final output = OutputFileStream(out.path);
+            try {
+              entry.writeContent(output);
+            } finally {
+              output.closeSync();
+              entry.clear();
+            }
+            totalBytes += out.lengthSync();
+            if (totalBytes > maxBytes) {
+              throw BackupException(notDmoneyMsg);
+            }
+          }
+        } finally {
+          input.closeSync();
         }
-        final out = File('${workDir.path}/$rel');
-        await out.parent.create(recursive: true);
-        await out.writeAsBytes(entry.content as List<int>);
-      }
+      });
 
       final manifestFile = File('${workDir.path}/manifest.json');
       if (!await manifestFile.exists()) {
@@ -441,7 +528,8 @@ class BackupService {
             final seq = row['seq'] as int;
             if (liveTables.contains(name)) {
               await db.customStatement(
-                "INSERT INTO sqlite_sequence (name, seq) VALUES ('${_escape(name)}', $seq)",
+                'INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)',
+                [name, seq],
               );
             }
           }
@@ -634,7 +722,8 @@ class BackupService {
       final fileName = row.read<String>('path').split('/').last;
       final newPath = '${docs.path}/receipts/$fileName';
       await db.customStatement(
-        "UPDATE transaction_photos SET path = '${_escape(newPath)}' WHERE id = $id",
+        'UPDATE transaction_photos SET path = ? WHERE id = ?',
+        [newPath, id],
       );
     }
     if (rows.isNotEmpty) {
@@ -725,35 +814,9 @@ class BackupService {
   static Future<void> _restorePrefs(Map<String, dynamic>? map) async {
     if (map == null) return;
     final prefs = await SharedPreferences.getInstance();
-    // These keys describe THIS device, not user data — restoring
-    // them would resurrect a stale Drive account email and backup
-    // timestamps over the current sign-in, or an old app-lock PIN
-    // over a changed one (and lock the user out with a PIN they may
-    // no longer remember). The lock switch itself belongs here too:
-    // a backup made on a locked device must never enable the lock
-    // on a device with no PIN, or the app boots to a lock screen
-    // no passcode can open.
-    const localOnlyKeys = {
-      'drive_account_email',
-      'drive_last_backup_at',
-      'drive_auto_backup',
-      'pinHash',
-      'lockEnabled',
-      'syncDeviceId',
-      'syncPrefsUpdatedAt',
-      'syncAccountIds',
-      'syncInitialPushTotal',
-      'syncInitialPushSeeded',
-      'syncLastError',
-      'syncFailureMode',
-      'syncPhotosOnMobileData',
-      'syncLastOwnerId',
-      'lastWalletId',
-      'recentSearches',
-    };
     for (final entry in map.entries) {
       final key = entry.key;
-      if (localOnlyKeys.contains(key)) continue;
+      if (_localOnlyPrefKeys.contains(key)) continue;
       try {
         await _writePref(prefs, key, entry.value);
       } catch (_) {

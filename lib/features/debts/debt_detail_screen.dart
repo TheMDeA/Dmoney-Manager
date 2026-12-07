@@ -288,7 +288,7 @@ class _DebtDetailScreenState extends ConsumerState<DebtDetailScreen> {
       background: Container(
         alignment: Alignment.centerRight,
         padding: const EdgeInsets.only(right: 20),
-        child: const Icon(Icons.delete_outline, color: AppColors.expense),
+        child: Icon(Icons.delete_outline, color: context.expense),
       ),
       confirmDismiss: (_) async {
         final confirmed = await showDialog<bool>(
@@ -309,7 +309,7 @@ class _DebtDetailScreenState extends ConsumerState<DebtDetailScreen> {
                     Navigator.pop(context, true);
                   },
                   style: FilledButton.styleFrom(
-                      backgroundColor: AppColors.expense),
+                      backgroundColor: context.expense),
                   child: Text(l10n.commonDelete),
                 ),
               ],
@@ -329,13 +329,13 @@ class _DebtDetailScreenState extends ConsumerState<DebtDetailScreen> {
               width: 46,
               height: 46,
               decoration: BoxDecoration(
-                color: (receivable ? AppColors.income : AppColors.expense)
+                color: (receivable ? context.income : context.expense)
                     .withValues(alpha: 0.16),
                 borderRadius: BorderRadius.circular(14),
               ),
               child: Icon(
                 receivable ? Icons.south_west : Icons.north_east,
-                color: receivable ? AppColors.income : AppColors.expense,
+                color: receivable ? context.income : context.expense,
                 size: 22,
               ),
             ),
@@ -357,7 +357,7 @@ class _DebtDetailScreenState extends ConsumerState<DebtDetailScreen> {
               '${receivable ? '+' : '-'}${formatMoney(p.amount)}',
               style: AppTextStyles.amount(size: 15).copyWith(
                   color:
-                      receivable ? AppColors.income : AppColors.expense),
+                      receivable ? context.income : context.expense),
             ),
           ],
         ),
@@ -433,7 +433,7 @@ class _DebtDetailScreenState extends ConsumerState<DebtDetailScreen> {
                 Navigator.pop(context, true);
               },
               style:
-                  FilledButton.styleFrom(backgroundColor: AppColors.expense),
+                  FilledButton.styleFrom(backgroundColor: context.expense),
               child: Text(l10n.commonDelete),
             ),
           ],

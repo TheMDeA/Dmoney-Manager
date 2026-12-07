@@ -21,6 +21,7 @@ import '../transactions/transfer_sheet.dart';
 import '../tour/feature_tour_screen.dart';
 import '../wallets/wallets_screen.dart';
 import '../../core/services/app_prefs.dart';
+import '../../data/database/app_database.dart';
 import '../../state/providers.dart';
 
 /// Bottom navigation with a center-docked FAB opening the add-transaction sheet.
@@ -39,6 +40,19 @@ class _AppShellState extends ConsumerState<AppShell> {
   /// Timestamp of the last back press on the Home tab, for the
   /// double-press-to-exit guard.
   DateTime? _lastBackPress;
+  AppDatabase? _streamDb;
+  late Stream<SyncStateData?> _syncStateStream;
+  late Stream<List<SyncConflict>> _conflictsStream;
+  late Stream<List<SyncDeadLetter>> _deadLettersStream;
+
+  void _syncStreams(AppDatabase db) {
+    if (identical(_streamDb, db)) return;
+    _streamDb = db;
+    _syncStateStream = db.watchSyncState();
+    _conflictsStream = db.watchSyncConflicts();
+    _deadLettersStream = db.watchDeadLetters();
+  }
+
   static const _screens = <Widget>[
     _KeepAliveTab(child: HomeScreen()),
     _KeepAliveTab(child: WalletsScreen()),
@@ -187,6 +201,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final db = ref.watch(databaseProvider);
+    _syncStreams(db);
     // External tab jumps (quick actions, deep links) animate like taps.
     ref.listen<int>(tabIndexProvider, (_, next) => _goTo(next));
 
@@ -240,11 +255,11 @@ class _AppShellState extends ConsumerState<AppShell> {
         ),
         floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
         bottomNavigationBar: StreamBuilder(
-          stream: db.watchSyncState(),
+          stream: _syncStateStream,
           builder: (context, _) => StreamBuilder(
-            stream: db.watchSyncConflicts(),
+            stream: _conflictsStream,
             builder: (context, conflictsSnap) => StreamBuilder(
-              stream: db.watchDeadLetters(),
+              stream: _deadLettersStream,
               builder: (context, deadSnap) {
                 final hasSyncError =
                     SupabaseAuthService.isSignedIn &&

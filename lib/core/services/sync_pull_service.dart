@@ -251,6 +251,8 @@ class SyncPullService {
       // from 14× RTT down to ~2× RTT. When `shouldStop` is set (the
       // bounded launch pull), pull sequentially so it can stop
       // immediately between any two pages.
+      final keysetRemote =
+          remote is KeysetSyncRemote ? remote as KeysetSyncRemote : null;
       Map<String, ({List<Map<String, dynamic>>? page, Object? error})>?
           prefetched;
 
@@ -262,6 +264,8 @@ class SyncPullService {
         currentMerged = false;
         var tableCursor = tableStartCursor;
         var offset = 0;
+        var pageCursorTs = tableStartCursor;
+        String? pageCursorSyncId;
         while (true) {
           if (shouldStop?.call() == true) {
             stopped = true;
@@ -272,6 +276,13 @@ class SyncPullService {
             final res = prefetched[table]!;
             if (res.error != null) throw res.error!;
             page = res.page!;
+          } else if (keysetRemote != null) {
+            page = await keysetRemote.pullKeyset(
+              table,
+              afterUpdatedAt: pageCursorTs,
+              afterSyncId: pageCursorSyncId,
+              limit: pageSize,
+            );
           } else {
             page = await remote.pull(
               table,
@@ -281,6 +292,7 @@ class SyncPullService {
             );
           }
           if (page.isEmpty) break;
+          final lastRow = page.last;
           c.pulled += page.length;
           final photoObjectsToDelete = <String>[];
           await db.transaction(() async {
@@ -326,6 +338,12 @@ class SyncPullService {
             totals.applied + totals.tombstoned + c.applied + c.tombstoned,
           );
           if (page.length < pageSize) break;
+          final rawTs = lastRow['server_updated_at'] as String?;
+          final lastSyncId = lastRow['sync_id'] as String?;
+          if (rawTs != null && lastSyncId != null) {
+            pageCursorTs = _canonicalTs(rawTs);
+            pageCursorSyncId = lastSyncId;
+          }
           offset += page.length;
         }
         _mergeInto(totals, c);
@@ -336,7 +354,13 @@ class SyncPullService {
             String t,
           ) async {
             try {
-              final p = await remote.pull(t, startCursors[t], 0, pageSize);
+              final p = keysetRemote != null
+                  ? await keysetRemote.pullKeyset(
+                      t,
+                      afterUpdatedAt: startCursors[t],
+                      limit: pageSize,
+                    )
+                  : await remote.pull(t, startCursors[t], 0, pageSize);
               return (page: p, error: null);
             } catch (e) {
               return (page: null, error: e);

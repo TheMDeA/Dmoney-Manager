@@ -58,6 +58,24 @@ class _AiInsightCardState extends ConsumerState<AiInsightCard> {
   String _lastCacheLocale = '';
   bool _lastShownHidden = false;
 
+  AppDatabase? _streamDb;
+  int? _streamAccountId;
+  DateTime? _streamDay;
+  late Stream<List<TransactionWithDetails>> _txStream;
+
+  void _syncStream(AppDatabase db, int? accountId, DateTime today) {
+    if (identical(_streamDb, db) &&
+        _streamAccountId == accountId &&
+        _streamDay == today) {
+      return;
+    }
+    _streamDb = db;
+    _streamAccountId = accountId;
+    _streamDay = today;
+    final insightFrom = clampedMonthDate(today.year, today.month - 2, today.day);
+    _txStream = db.watchTransactions(accountId: accountId, from: insightFrom);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -131,9 +149,9 @@ class _AiInsightCardState extends ConsumerState<AiInsightCard> {
     // stream the entire history — bound it to the start of that day
     // (the rules apply their own precise cutoffs on top).
     final now = DateTime.now();
-    final insightFrom = clampedMonthDate(now.year, now.month - 2, now.day);
+    _syncStream(db, accountId, DateTime(now.year, now.month, now.day));
     return StreamBuilder<List<TransactionWithDetails>>(
-      stream: db.watchTransactions(accountId: accountId, from: insightFrom),
+      stream: _txStream,
       builder: (context, snap) {
         final all = snap.data ?? const <TransactionWithDetails>[];
         final eligible = _eligibleInsights(all, hidden, l10n);

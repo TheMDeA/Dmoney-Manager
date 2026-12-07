@@ -81,6 +81,7 @@ class CategorySuggester {
       kinds: kinds,
       topLevel: topLevel,
       kind: kind,
+      parentOf: {for (final c in categories) c.id: c.parentId},
     );
   }
 }
@@ -96,12 +97,15 @@ Set<String> tokenizeNote(String note) {
 }
 
 /// Pure scoring: aggregates per-keyword category distributions into one
-/// suggestion. [hits] is keyword → {categoryId → hits}.
+/// suggestion. [hits] is keyword → {categoryId → hits}. When [parentOf]
+/// is provided, hits recorded on subcategories roll up to their top-level
+/// parent so learning under a subcategory still yields suggestions.
 CategorySuggestion? scoreKeywords({
   required Map<String, Map<int, int>> hits,
   required Map<int, String> kinds,
   required Map<int, bool> topLevel,
   required String kind,
+  Map<int, int?>? parentOf,
   int minSamples = CategorySuggester.minSamples,
   double threshold = CategorySuggester.suggestThreshold,
 }) {
@@ -112,9 +116,13 @@ CategorySuggestion? scoreKeywords({
     if (total < minSamples) continue;
     tokensWithData++;
     for (final ce in entry.value.entries) {
-      if (kinds[ce.key] != kind) continue;
-      if (topLevel[ce.key] != true) continue;
-      scores[ce.key] = (scores[ce.key] ?? 0) + ce.value / total;
+      final targetId = (topLevel[ce.key] == true)
+          ? ce.key
+          : (parentOf == null ? null : parentOf[ce.key]);
+      if (targetId == null) continue;
+      if (kinds[targetId] != kind) continue;
+      if (topLevel[targetId] != true) continue;
+      scores[targetId] = (scores[targetId] ?? 0) + ce.value / total;
     }
   }
   if (tokensWithData == 0 || scores.isEmpty) return null;

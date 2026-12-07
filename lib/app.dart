@@ -57,12 +57,32 @@ class MoneyManagerApp extends ConsumerWidget {
             // the resolved app locale. localeOf here is already resolved
             // to one of supportedLocales, never the raw device locale.
             appLocaleCode = Localizations.localeOf(context).languageCode;
+            final hasAccounts =
+                accounts.asData?.value.isNotEmpty ?? false;
+            final showLockOverlay =
+                !onboardingRestoring && hasAccounts && lockEnabled && locked;
             return AnnotatedRegion<SystemUiOverlayStyle>(
               value: AppTheme.overlayStyle(Theme.of(context).brightness),
               // Binds the launcher-shortcut / Quick Settings tile channel,
-              // and runs Drive auto backups on app enter/exit.
+              // runs Drive auto backups on app enter/exit, and locks on pause.
               child: QuickAddListener(
-                  child: AutoBackupListener(child: child!)),
+                child: AutoBackupListener(
+                  child: _AppLockLifecycle(
+                    child: Stack(
+                      children: [
+                        child!,
+                        if (showLockOverlay)
+                          const Positioned.fill(
+                            child: PopScope(
+                              canPop: false,
+                              child: LockScreen(),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             );
           },
           home: onboardingRestoring
@@ -72,9 +92,7 @@ class MoneyManagerApp extends ConsumerWidget {
                   // already have (seeded) accounts skip straight to the app.
                   data: (list) => list.isEmpty
                       ? const OnboardingScreen()
-                      : (lockEnabled && locked)
-                          ? const LockScreen()
-                          : const AppShell(),
+                      : const AppShell(),
                   loading: () => const _BootSplash(),
                   // A database that fails to open must NEVER look like a
                   // loading screen: 3.0.0 showed the splash forever when
@@ -89,6 +107,40 @@ class MoneyManagerApp extends ConsumerWidget {
       },
     );
   }
+}
+
+class _AppLockLifecycle extends ConsumerStatefulWidget {
+  const _AppLockLifecycle({required this.child});
+
+  final Widget child;
+
+  @override
+  ConsumerState<_AppLockLifecycle> createState() => _AppLockLifecycleState();
+}
+
+class _AppLockLifecycleState extends ConsumerState<_AppLockLifecycle>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused && ref.read(lockEnabledProvider)) {
+      ref.read(lockedProvider.notifier).lock();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 /// Minimal brand splash shown while the database opens.

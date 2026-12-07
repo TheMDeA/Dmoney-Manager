@@ -1,4 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
@@ -14,8 +17,10 @@ class AppPrefs {
   }
 
   // ------------------------------ appearance ------------------------------
-  static ThemeMode get themeMode =>
-      ThemeMode.values[_p.getInt('themeMode') ?? ThemeMode.system.index];
+  static ThemeMode get themeMode {
+    final i = _p.getInt('themeMode') ?? ThemeMode.system.index;
+    return ThemeMode.values[i.clamp(0, ThemeMode.values.length - 1)];
+  }
   static Future<void> setThemeMode(ThemeMode m) =>
       _p.setInt('themeMode', m.index);
 
@@ -69,13 +74,106 @@ class AppPrefs {
   static Future<void> setDismissedUpdateVersion(String v) =>
       _p.setString('dismissedUpdateVersion', v);
 
-  static String _hashPin(String pin) =>
+  static const _pbkdf2Iterations = 60000;
+  static const _pbkdf2KeyBytes = 32;
+
+  static String _legacyHashPin(String pin) =>
       sha256.convert(utf8.encode('dmoney::$pin')).toString();
+
+  static Uint8List _pbkdf2(
+    List<int> password,
+    List<int> salt,
+    int iterations,
+    int keyLength,
+  ) {
+    final hmac = Hmac(sha256, password);
+    final out = Uint8List(keyLength);
+    var offset = 0;
+    var blockIndex = 1;
+    final saltAndIndex = Uint8List(salt.length + 4)..setAll(0, salt);
+    while (offset < keyLength) {
+      saltAndIndex[salt.length] = (blockIndex >> 24) & 0xff;
+      saltAndIndex[salt.length + 1] = (blockIndex >> 16) & 0xff;
+      saltAndIndex[salt.length + 2] = (blockIndex >> 8) & 0xff;
+      saltAndIndex[salt.length + 3] = blockIndex & 0xff;
+      var u = hmac.convert(saltAndIndex).bytes;
+      final t = Uint8List.fromList(u);
+      for (var i = 1; i < iterations; i++) {
+        u = hmac.convert(u).bytes;
+        for (var j = 0; j < t.length; j++) {
+          t[j] ^= u[j];
+        }
+      }
+      final copyLen = min(t.length, keyLength - offset);
+      for (var j = 0; j < copyLen; j++) {
+        out[offset + j] = t[j];
+      }
+      offset += copyLen;
+      blockIndex++;
+    }
+    return out;
+  }
+
+  static bool _constantTimeEquals(List<int> a, List<int> b) {
+    if (a.length != b.length) return false;
+    var diff = 0;
+    for (var i = 0; i < a.length; i++) {
+      diff |= a[i] ^ b[i];
+    }
+    return diff == 0;
+  }
+
+  static String _hashPin(String pin) {
+    final rng = Random.secure();
+    final salt = Uint8List.fromList([
+      for (var i = 0; i < 16; i++) rng.nextInt(256),
+    ]);
+    final key = _pbkdf2(
+      utf8.encode(pin),
+      salt,
+      _pbkdf2Iterations,
+      _pbkdf2KeyBytes,
+    );
+    return 'pbkdf2:$_pbkdf2Iterations:${base64Encode(salt)}:${base64Encode(key)}';
+  }
 
   static bool get hasPin => _p.getString('pinHash') != null;
   static Future<void> setPin(String pin) =>
       _p.setString('pinHash', _hashPin(pin));
-  static bool verifyPin(String pin) => _p.getString('pinHash') == _hashPin(pin);
+
+  static bool verifyPin(String pin) {
+    final stored = _p.getString('pinHash');
+    if (stored == null) return false;
+    if (stored.startsWith('pbkdf2:')) {
+      final parts = stored.split(':');
+      if (parts.length != 4) return false;
+      final iterations = int.tryParse(parts[1]);
+      if (iterations == null || iterations <= 0) return false;
+      try {
+        final salt = base64Decode(parts[2]);
+        final expected = base64Decode(parts[3]);
+        if (expected.isEmpty) return false;
+        final actual = _pbkdf2(
+          utf8.encode(pin),
+          salt,
+          iterations,
+          expected.length,
+        );
+        return _constantTimeEquals(actual, expected);
+      } catch (_) {
+        return false;
+      }
+    }
+    final legacyMatches = _constantTimeEquals(
+      utf8.encode(stored),
+      utf8.encode(_legacyHashPin(pin)),
+    );
+    if (legacyMatches) {
+      unawaited(setPin(pin));
+    }
+    return legacyMatches;
+  }
+
   static Future<void> clearPin() => _p.remove('pinHash');
 
   // -------------------------------- profile -------------------------------
@@ -252,9 +350,11 @@ class AppPrefs {
   /// already converted into rules, so the scanner doesn't resurface them.
   static List<String> get dismissedDetections =>
       _p.getStringList('dismissedDetections') ?? const [];
-  static Future<void> dismissDetection(String fingerprint) => _p.setStringList(
-      'dismissedDetections',
-      [...dismissedDetections, fingerprint]);
+  static Future<void> dismissDetection(String fingerprint) {
+    final current = dismissedDetections;
+    if (current.contains(fingerprint)) return Future.value();
+    return _p.setStringList('dismissedDetections', [...current, fingerprint]);
+  }
 
   /// Tracks which (budget, month, level) alerts already fired.
   static bool budgetLevelNotified(int budgetId, String month, int level) =>
@@ -262,6 +362,19 @@ class AppPrefs {
   static Future<void> markBudgetLevelNotified(
           int budgetId, String month, int level) =>
       _p.setBool('budgetNotified_${budgetId}_${month}_$level', true);
+
+  /// Removes stale `budgetNotified_<id>_<month>_<level>` keys from prior
+  /// months so SharedPreferences does not grow unboundedly.
+  static Future<void> pruneOldBudgetNotifiedKeys(String currentMonthKey) async {
+    const prefix = 'budgetNotified_';
+    for (final key in _p.getKeys().toList()) {
+      if (!key.startsWith(prefix)) continue;
+      final parts = key.split('_');
+      if (parts.length == 4 && parts[2] != currentMonthKey) {
+        await _p.remove(key);
+      }
+    }
+  }
 
   /// Whether the feature tour has been shown (or skipped). Fresh installs
   /// see it once right after onboarding; it stays replayable from Settings.

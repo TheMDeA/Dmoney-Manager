@@ -209,11 +209,13 @@ Future<void> _downloadResumable(
   }
   final file = await _apkFile(version);
   final fileName = file.path.split('/').last;
+  final partName = '$fileName.part';
   await for (final e in file.parent.list()) {
     final name = e.path.split('/').last;
     if (e is File &&
         name.startsWith('dmoney-manager-') &&
         name != fileName &&
+        name != partName &&
         (name.endsWith('.apk') || name.endsWith('.apk.part'))) {
       try {
         await e.delete();
@@ -385,9 +387,9 @@ Future<UpdateInfo?> maybeAutoCheckUpdate() async {
       const Duration(days: 1).inMilliseconds) {
     return null;
   }
-  await AppPrefs.setLastUpdateCheck(now);
   try {
     final info = await checkForUpdate();
+    await AppPrefs.setLastUpdateCheck(now);
     if (info == null) return null;
     if (info.version == AppPrefs.dismissedUpdateVersion) return null;
     return info;

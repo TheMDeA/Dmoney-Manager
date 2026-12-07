@@ -44,6 +44,7 @@ class SyncTriggerService with WidgetsBindingObserver {
     Stream<List<ConnectivityResult>>? connectivityStream,
   }) : _debounce = debounce,
        _retryBaseDelay = retryBaseDelay,
+       _usePlatformConnectivity = connectivityStream == null,
        _connectivityStream =
            connectivityStream ?? Connectivity().onConnectivityChanged;
 
@@ -59,12 +60,14 @@ class SyncTriggerService with WidgetsBindingObserver {
   /// tests).
   final Duration _retryBaseDelay;
 
+  final bool _usePlatformConnectivity;
   final Stream<List<ConnectivityResult>> _connectivityStream;
 
   StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
   StreamSubscription<int>? _outboxSub;
   Timer? _debounceTimer;
   bool _wasOffline = false;
+  bool _seenConnectivityEvent = false;
   bool _started = false;
 
   /// True while a cycle is running. Outbox growth during a cycle
@@ -98,11 +101,25 @@ class SyncTriggerService with WidgetsBindingObserver {
     _started = true;
     WidgetsBinding.instance.addObserver(this);
     _connectivitySub = _connectivityStream.listen((results) {
+      _seenConnectivityEvent = true;
       final offline =
           results.isEmpty || results.contains(ConnectivityResult.none);
       if (_wasOffline && !offline) _schedule();
       _wasOffline = offline;
     });
+    if (_usePlatformConnectivity) {
+      unawaited(
+        Connectivity()
+            .checkConnectivity()
+            .then((results) {
+              if (_started && !_seenConnectivityEvent) {
+                _wasOffline =
+                    results.isEmpty || results.contains(ConnectivityResult.none);
+              }
+            })
+            .catchError((_) {}),
+      );
+    }
     _outboxSub = db.watchOutboxCount().listen((count) {
       final last = _lastOutboxCount;
       _lastOutboxCount = count;

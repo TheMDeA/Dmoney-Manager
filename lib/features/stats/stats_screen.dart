@@ -23,6 +23,7 @@ import '../../data/database/app_database.dart';
 import '../../state/providers.dart';
 import '../accounts/active_account_banner.dart';
 import '../transactions/transactions_screen.dart';
+import '../transactions/widgets/month_selector.dart';
 import 'structure_screen.dart';
 
 /// Reports: expense donut, 6-month income/expense bars, net-savings trend.
@@ -135,6 +136,37 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
     );
   }
 
+  bool get _isCurrentMonth {
+    final now = DateTime.now();
+    return _month.year == now.year && _month.month == now.month;
+  }
+
+  void _shiftMonth(int delta) => setState(() {
+    _month = DateTime(_month.year, _month.month + delta);
+    _touchedDonutIndex = -1;
+  });
+
+  void _goToThisMonth() {
+    final now = DateTime.now();
+    final current = DateTime(now.year, now.month);
+    if (current == _month) return;
+    setState(() {
+      _month = current;
+      _touchedDonutIndex = -1;
+    });
+  }
+
+  Future<void> _pickMonth() async {
+    final picked = await showMonthYearPicker(context, _month);
+    if (picked == null || !mounted) return;
+    final target = DateTime(picked.year, picked.month);
+    if (target == _month) return;
+    setState(() {
+      _month = target;
+      _touchedDonutIndex = -1;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final db = ref.watch(databaseProvider);
@@ -158,10 +190,27 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            ScreenHeader(title: l10n.statsTitle, tabIndex: 3),
+            ScreenHeader(
+              title: l10n.statsTitle,
+              tabIndex: 3,
+              action: AnimatedSwitcher(
+                duration: AppMotion.normal,
+                child: _isCurrentMonth
+                    ? const SizedBox.shrink(key: ValueKey('no-this-month'))
+                    : HeaderPillButton(
+                        key: const ValueKey('this-month'),
+                        label: l10n.exportThisMonth,
+                        onTap: _goToThisMonth,
+                      ),
+              ),
+            ),
             // Pinned above the scroll view so the month can be changed
             // from anywhere on the screen, not just at the top.
-            _monthSelector(context, l10n),
+            MonthSelector(
+              month: _month,
+              onShift: _shiftMonth,
+              onPick: _pickMonth,
+            ),
             const Align(
               alignment: Alignment.centerLeft,
               child: ActiveAccountBanner(),
@@ -281,64 +330,6 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
     );
   }
 
-  Widget _monthSelector(BuildContext context, AppLocalizations l10n) {
-    final months = monthAbbreviations();
-    final now = DateTime.now();
-    final isCurrentMonth =
-        _month.year == now.year && _month.month == now.month;
-    void shift(int delta) => setState(() {
-      _month = DateTime(_month.year, _month.month + delta);
-      _touchedDonutIndex = -1;
-    });
-    return Wrap(
-      alignment: WrapAlignment.center,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      spacing: 4,
-      children: [
-        IconButton(
-          onPressed: () {
-            Haptics.select();
-            shift(-1);
-          },
-          icon: const Icon(Icons.chevron_left),
-        ),
-        Text(
-          '${months[_month.month - 1]} ${_month.year}',
-          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
-        ),
-        IconButton(
-          onPressed: () {
-            Haptics.select();
-            shift(1);
-          },
-          icon: const Icon(Icons.chevron_right),
-        ),
-        if (!isCurrentMonth)
-          ActionChip(
-            label: Text(
-              l10n.exportThisMonth,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: context.accent,
-              ),
-            ),
-            side: BorderSide(color: context.accent.withValues(alpha: 0.4)),
-            backgroundColor: context.accent.withValues(alpha: 0.1),
-            visualDensity: VisualDensity.compact,
-            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            onPressed: () {
-              Haptics.select();
-              setState(() {
-                _month = DateTime(now.year, now.month);
-                _touchedDonutIndex = -1;
-              });
-            },
-          ),
-      ],
-    );
-  }
-
   /// Overview: opening/ending balance plus the month's income/expense/total,
   /// with a "Show more" link to the transaction history for the month.
   /// Opening/ending are derived from the current wallet total minus the
@@ -425,14 +416,14 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
                                   context,
                                   l10n.statsIncome,
                                   income,
-                                  AppColors.income,
+                                  context.income,
                                   hidden: hidden,
                                 ),
                                 _overviewRow(
                                   context,
                                   l10n.statsExpense,
                                   expense,
-                                  AppColors.expense,
+                                  context.expense,
                                   format: (v) => '-${formatMoney(v)}',
                                   hidden: hidden,
                                 ),
@@ -641,7 +632,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
       final pct = (riserPct * 100).round();
       insights.add((
         icon: Icons.trending_up,
-        color: AppColors.expense,
+        color: context.expense,
         title: l10n.statsUpPct(nameOf(riserId), pct),
         subtitle: l10n.statsRiserSubtitle(
           m(curMap[riserId]!),
@@ -662,7 +653,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
       final pct = (-fallerPct * 100).round();
       insights.add((
         icon: Icons.trending_down,
-        color: AppColors.income,
+        color: context.income,
         title: l10n.statsDownPct(nameOf(fallerId), pct),
         subtitle: l10n.statsFallerSubtitle(
           m(prevMap[fallerId]! - curMap[fallerId]!),
@@ -672,7 +663,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
     } else if (goneId != -1) {
       insights.add((
         icon: Icons.check_circle_outline,
-        color: AppColors.income,
+        color: context.income,
         title: l10n.statsNoSpending(nameOf(goneId)),
         subtitle: l10n.statsNoSpendingSubtitle(m(goneAmount), prevLabel),
       ));
@@ -690,7 +681,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
       final up = paceCur > pacePrev;
       insights.add((
         icon: Icons.speed_outlined,
-        color: up ? AppColors.expense : AppColors.income,
+        color: up ? context.expense : context.income,
         title: l10n.statsDailyPace(m(paceCur)),
         subtitle: up
             ? l10n.statsPaceAbove(m(pacePrev), prevLabel)
@@ -1038,8 +1029,8 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
                 begin: Alignment.bottomCenter,
                 end: Alignment.topCenter,
                 colors: [
-                  AppColors.income,
-                  AppColors.income.withValues(alpha: 0.55),
+                  context.income,
+                  context.income.withValues(alpha: 0.55),
                 ],
               ),
             ),
@@ -1051,8 +1042,8 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
                 begin: Alignment.bottomCenter,
                 end: Alignment.topCenter,
                 colors: [
-                  AppColors.expense,
-                  AppColors.expense.withValues(alpha: 0.55),
+                  context.expense,
+                  context.expense.withValues(alpha: 0.55),
                 ],
               ),
             ),
@@ -1093,8 +1084,8 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
                             '${isIncome ? l10n.statsIncome : l10n.statsExpense}: ${hidden ? maskMoneyText(formatMoney(rod.toY.toInt())) : formatMoney(rod.toY.toInt())}',
                         style: TextStyle(
                           color: isIncome
-                              ? AppColors.income
-                              : AppColors.expense,
+                              ? context.income
+                              : context.expense,
                           fontSize: 13,
                           fontWeight: FontWeight.w700,
                         ),
@@ -1509,7 +1500,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
-                  color: (up ? AppColors.income : AppColors.expense).withValues(
+                  color: (up ? context.income : context.expense).withValues(
                     alpha: 0.14,
                   ),
                   borderRadius: BorderRadius.circular(12),
@@ -1519,7 +1510,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
-                    color: up ? AppColors.income : AppColors.expense,
+                    color: up ? context.income : context.expense,
                   ),
                 ),
               ),

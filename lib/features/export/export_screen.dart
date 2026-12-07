@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../core/services/app_prefs.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_accents.dart';
 import '../../core/utils/formatters.dart';
@@ -94,7 +95,7 @@ class _ExportScreenState extends ConsumerState<ExportScreen> {
             style: FilledButton.styleFrom(
               padding: const EdgeInsets.symmetric(vertical: 16),
               backgroundColor: context.accent,
-              foregroundColor: Colors.black,
+              foregroundColor: onAccent(context.accent),
             ),
           ),
           const SizedBox(height: 12),
@@ -170,6 +171,7 @@ class _ExportScreenState extends ConsumerState<ExportScreen> {
   }
 
   Future<String> _buildCsv(AppDatabase db, DateTime from, DateTime to) async {
+    final code = AppPrefs.currencyCode;
     final rows = <List<dynamic>>[];
     if (_includeTransactions) {
       final txs = await db.getTransactionsInRange(from, to);
@@ -179,7 +181,7 @@ class _ExportScreenState extends ConsumerState<ExportScreen> {
         'Wallet',
         'Category',
         'Type',
-        'Amount (IDR)',
+        'Amount ($code)',
         'Description',
         'Memo',
       ]);
@@ -202,14 +204,14 @@ class _ExportScreenState extends ConsumerState<ExportScreen> {
         for (final c in await db.select(db.categories).get()) c.id: c.name,
       };
       rows.add(['BUDGETS']);
-      rows.add(['Month', 'Category', 'Limit (IDR)']);
+      rows.add(['Month', 'Category', 'Limit ($code)']);
       for (final b in budgets) {
         rows.add([b.month, cats[b.categoryId] ?? '', b.limit]);
       }
       rows.add([]);
       final goals = await db.select(db.goals).get();
       rows.add(['SAVINGS GOALS']);
-      rows.add(['Goal', 'Target (IDR)', 'Saved (IDR)']);
+      rows.add(['Goal', 'Target ($code)', 'Saved ($code)']);
       for (final g in goals) {
         rows.add([g.name, g.target, g.saved]);
       }
@@ -218,7 +220,7 @@ class _ExportScreenState extends ConsumerState<ExportScreen> {
     if (_includeDebts) {
       final debts = await db.select(db.debts).get();
       rows.add(['DEBTS']);
-      rows.add(['Person', 'Note', 'Direction', 'Amount (IDR)', 'Paid']);
+      rows.add(['Person', 'Note', 'Direction', 'Amount ($code)', 'Paid']);
       for (final d in debts) {
         rows.add([
           d.person,
@@ -237,6 +239,7 @@ class _ExportScreenState extends ConsumerState<ExportScreen> {
     DateTime from,
     DateTime to,
   ) async {
+    final code = AppPrefs.currencyCode;
     final excel = Excel.createExcel();
     excel.delete('Sheet1');
 
@@ -248,7 +251,7 @@ class _ExportScreenState extends ConsumerState<ExportScreen> {
         TextCellValue('Wallet'),
         TextCellValue('Category'),
         TextCellValue('Type'),
-        TextCellValue('Amount (IDR)'),
+        TextCellValue('Amount ($code)'),
         TextCellValue('Description'),
         TextCellValue('Memo'),
       ]);
@@ -273,7 +276,7 @@ class _ExportScreenState extends ConsumerState<ExportScreen> {
       sheet.appendRow([
         TextCellValue('Month'),
         TextCellValue('Category'),
-        TextCellValue('Limit (IDR)'),
+        TextCellValue('Limit ($code)'),
       ]);
       for (final b in budgets) {
         sheet.appendRow([
@@ -286,8 +289,8 @@ class _ExportScreenState extends ConsumerState<ExportScreen> {
       final gSheet = excel['Goals'];
       gSheet.appendRow([
         TextCellValue('Goal'),
-        TextCellValue('Target (IDR)'),
-        TextCellValue('Saved (IDR)'),
+        TextCellValue('Target ($code)'),
+        TextCellValue('Saved ($code)'),
       ]);
       for (final g in goals) {
         gSheet.appendRow([
@@ -304,7 +307,7 @@ class _ExportScreenState extends ConsumerState<ExportScreen> {
         TextCellValue('Person'),
         TextCellValue('Note'),
         TextCellValue('Direction'),
-        TextCellValue('Amount (IDR)'),
+        TextCellValue('Amount ($code)'),
         TextCellValue('Paid'),
       ]);
       for (final d in debts) {

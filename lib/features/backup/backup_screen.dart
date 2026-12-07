@@ -9,6 +9,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../core/services/backup_service.dart';
 import '../../core/services/drive_backup_service.dart';
+import '../../core/theme/app_accents.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/glass_card.dart';
@@ -83,9 +84,14 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
                 children: [
                   Row(
                     children: [
-                      Icon(Icons.cloud_outlined,
-                          color: AppColors.violet, size: 28),
-                      SizedBox(width: 12),
+                      Icon(
+                        Icons.cloud_outlined,
+                        color: Theme.of(context).brightness == Brightness.dark
+                            ? AppColors.violet
+                            : lightPrimary(AppColors.violet),
+                        size: 28,
+                      ),
+                      const SizedBox(width: 12),
                       Expanded(
                         child: Text(
                           l10n.backupHeroTitle,
@@ -145,8 +151,13 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
       children: [
         Row(
           children: [
-            Icon(Icons.cloud_sync_outlined,
-                color: AppColors.violet, size: 22),
+            Icon(
+              Icons.cloud_sync_outlined,
+              color: Theme.of(context).brightness == Brightness.dark
+                  ? AppColors.violet
+                  : lightPrimary(AppColors.violet),
+              size: 22,
+            ),
             const SizedBox(width: 8),
             Text(
               l10n.backupDriveTitle,
@@ -446,7 +457,7 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
             style: FilledButton.styleFrom(
-                backgroundColor: AppColors.expense),
+                backgroundColor: context.expense),
             child: Text(l10n.commonDelete),
           ),
         ],
@@ -522,7 +533,7 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
             style: FilledButton.styleFrom(
-                backgroundColor: AppColors.expense),
+                backgroundColor: context.expense),
             child: Text(l10n.backupRestoreAction),
           ),
         ],

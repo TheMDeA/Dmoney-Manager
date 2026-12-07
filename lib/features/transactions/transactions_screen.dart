@@ -52,6 +52,38 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
   /// Latest items from the stream, so bulk actions can resolve ids.
   List<TransactionWithDetails> _latestItems = const [];
 
+  AppDatabase? _streamDb;
+  int? _streamAccountId;
+  String? _streamView;
+  DateTime? _streamStart;
+  late Stream<List<Wallet>> _walletsStream;
+  late Stream<List<TransactionWithDetails>> _txStream;
+
+  void _syncStreams(
+    AppDatabase db,
+    int? accountId,
+    bool all,
+    DateTime start,
+    DateTime end,
+  ) {
+    final view = all ? 'all' : 'month';
+    if (!identical(_streamDb, db)) {
+      _walletsStream = db.watchWallets();
+    }
+    if (!identical(_streamDb, db) ||
+        _streamAccountId != accountId ||
+        _streamView != view ||
+        (!all && _streamStart != start)) {
+      _streamDb = db;
+      _streamAccountId = accountId;
+      _streamView = view;
+      _streamStart = start;
+      _txStream = all
+          ? db.watchTransactions(accountId: accountId)
+          : db.watchTransactionsInRange(start, end, accountId: accountId);
+    }
+  }
+
   @override
   void dispose() {
     _scrollController.dispose();
@@ -153,7 +185,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
               Haptics.medium();
               Navigator.pop(context, true);
             },
-            style: FilledButton.styleFrom(backgroundColor: AppColors.expense),
+            style: FilledButton.styleFrom(backgroundColor: context.expense),
             child: Text(l10n.commonDelete),
           ),
         ],
@@ -292,6 +324,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
       _month.year,
       _month.month + 1,
     ).subtract(const Duration(seconds: 1));
+    _syncStreams(db, accountId, all, start, end);
     final selecting = _selected.isNotEmpty;
     // Back exits selection mode first; the route only pops when idle.
     return PopScope(
@@ -338,7 +371,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                 ],
               ),
         body: StreamBuilder<List<Wallet>>(
-          stream: db.watchWallets(),
+          stream: _walletsStream,
           builder: (context, wSnap) {
             // Wallet-kind lookup for the cash-basis rule: a transfer
             // counts as an expense only when its destination is a
@@ -347,13 +380,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
               for (final w in (wSnap.data ?? const <Wallet>[])) w.id: w.kind,
             };
             return StreamBuilder<List<TransactionWithDetails>>(
-              stream: all
-                  ? db.watchTransactions(accountId: accountId)
-                  : db.watchTransactionsInRange(
-                      start,
-                      end,
-                      accountId: accountId,
-                    ),
+              stream: _txStream,
               builder: (context, snap) {
                 final items = snap.data ?? const <TransactionWithDetails>[];
                 _latestItems = items;

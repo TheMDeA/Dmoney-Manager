@@ -15,6 +15,7 @@ import 'package:dmoney_manager/core/theme/app_colors.dart';
 import 'package:dmoney_manager/core/theme/app_theme.dart';
 import 'package:dmoney_manager/core/utils/formatters.dart';
 import 'package:dmoney_manager/core/widgets/glass_card.dart';
+import 'package:dmoney_manager/core/widgets/screen_header.dart';
 import 'package:dmoney_manager/data/database/app_database.dart';
 import 'package:dmoney_manager/features/accounts/active_account_banner.dart';
 import 'package:dmoney_manager/features/budgets/budgets_screen.dart';
@@ -270,23 +271,30 @@ void main() {
         await tester.pumpWidget(wrapApp(db: db, home: const StatsScreen()));
         await settle(tester);
 
-        // Activate account scope -> ActiveAccountBanner becomes visible.
+        // Activate tab 3 (so ScreenHeader entrance reveals header actions) and
+        // activate account scope -> ActiveAccountBanner becomes visible.
         final container = ProviderScope.containerOf(
           tester.element(find.byType(StatsScreen)),
         );
+        container.read(tabIndexProvider.notifier).go(3);
         await container.read(selectedAccountProvider.notifier).select(accId);
         await settle(tester);
         expect(find.byType(ActiveAccountBanner), findsOneWidget);
         expect(find.text('Personal'), findsOneWidget);
 
-        // Shift to previous month -> "This month" chip appears; tapping it returns to today's month.
+        // Shift to previous month -> "This month" HeaderPillButton appears;
+        // tapping it returns to today's month.
+        expect(find.byType(HeaderPillButton), findsNothing);
         expect(find.text('This month'), findsNothing);
         await tester.tap(find.widgetWithIcon(IconButton, Icons.chevron_left));
         await settle(tester);
+        expect(find.byType(HeaderPillButton), findsOneWidget);
+        expect(find.byType(ActionChip), findsNothing);
         expect(find.text('This month'), findsOneWidget);
 
-        await tester.tap(find.text('This month'));
+        await tester.tap(find.byType(HeaderPillButton));
         await settle(tester);
+        expect(find.byType(HeaderPillButton), findsNothing);
         expect(find.text('This month'), findsNothing);
 
         // Single-tap highlights category without opening sheet.

@@ -52,7 +52,7 @@ class _RecurringScreenState extends ConsumerState<RecurringScreen> {
     try {
       final db = ref.read(databaseProvider);
       final txs = await db.learnableTransactions();
-      var found = detectSubscriptions(txs);
+      var found = detectSubscriptions(txs, now: DateTime.now());
       if (!mounted) return;
       // Drop dismissed detections and charges that already have a rule.
       final dismissed = AppPrefs.dismissedDetections.toSet();
@@ -210,8 +210,8 @@ class _RecurringScreenState extends ConsumerState<RecurringScreen> {
                 formatSignedMoney(r.amount, isIncome: r.kind == 'income'),
                 style: AppTextStyles.amount(size: 15).copyWith(
                   color: r.kind == 'income'
-                      ? AppColors.income
-                      : AppColors.expense,
+                      ? context.income
+                      : context.expense,
                 ),
               ),
               Switch(
@@ -249,7 +249,7 @@ class _RecurringScreenState extends ConsumerState<RecurringScreen> {
               Navigator.pop(context, true);
             },
             style: FilledButton.styleFrom(
-              backgroundColor: AppColors.expense,
+              backgroundColor: context.expense,
             ),
             child: Text(l10n.commonDelete),
           ),

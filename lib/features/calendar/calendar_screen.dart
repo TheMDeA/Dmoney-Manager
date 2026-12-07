@@ -43,6 +43,31 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
   late DateTime _month = DateTime(DateTime.now().year, DateTime.now().month);
   int _slideDir = 1;
 
+  AppDatabase? _streamDb;
+  DateTime? _streamStart;
+  int? _streamAccountId;
+  late Stream<List<Wallet>> _walletsStream;
+  late Stream<List<TransactionWithDetails>> _txStream;
+
+  void _syncStreams(
+    AppDatabase db,
+    DateTime start,
+    DateTime end,
+    int? accountId,
+  ) {
+    if (!identical(_streamDb, db)) {
+      _walletsStream = db.watchWallets();
+    }
+    if (!identical(_streamDb, db) ||
+        _streamStart != start ||
+        _streamAccountId != accountId) {
+      _streamDb = db;
+      _streamStart = start;
+      _streamAccountId = accountId;
+      _txStream = db.watchTransactionsInRange(start, end, accountId: accountId);
+    }
+  }
+
   void _shift(int delta) => setState(() {
     _slideDir = delta.sign;
     _month = DateTime(_month.year, _month.month + delta);
@@ -79,6 +104,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
     final gridEnd = gridStart
         .add(const Duration(days: 42))
         .subtract(const Duration(seconds: 1));
+    _syncStreams(db, gridStart, gridEnd, accountId);
     final today = DateTime.now();
     final todayKey = DateTime(today.year, today.month, today.day);
 
@@ -107,7 +133,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
             ),
             Expanded(
               child: StreamBuilder<List<Wallet>>(
-                stream: db.watchWallets(),
+                stream: _walletsStream,
                 builder: (context, wSnap) {
                   // Wallet-kind lookup for the cash-basis rule: a
                   // transfer counts as an expense only when its
@@ -117,11 +143,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
                       w.id: w.kind,
                   };
                   return StreamBuilder<List<TransactionWithDetails>>(
-                    stream: db.watchTransactionsInRange(
-                      gridStart,
-                      gridEnd,
-                      accountId: accountId,
-                    ),
+                    stream: _txStream,
                     builder: (context, snap) {
                       final items =
                           snap.data ?? const <TransactionWithDetails>[];
@@ -527,6 +549,35 @@ class _DaySheet extends ConsumerStatefulWidget {
 class _DaySheetState extends ConsumerState<_DaySheet> {
   late DateTime _day;
 
+  AppDatabase? _streamDb;
+  DateTime? _streamDay;
+  int? _streamAccountId;
+  late Stream<List<Wallet>> _walletsStream;
+  late Stream<List<TransactionWithDetails>> _txStream;
+
+  void _syncStreams(
+    AppDatabase db,
+    DateTime dayStart,
+    DateTime dayEnd,
+    int? accountId,
+  ) {
+    if (!identical(_streamDb, db)) {
+      _walletsStream = db.watchWallets();
+    }
+    if (!identical(_streamDb, db) ||
+        _streamDay != dayStart ||
+        _streamAccountId != accountId) {
+      _streamDb = db;
+      _streamDay = dayStart;
+      _streamAccountId = accountId;
+      _txStream = db.watchTransactionsInRange(
+        dayStart,
+        dayEnd,
+        accountId: accountId,
+      );
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -544,8 +595,9 @@ class _DaySheetState extends ConsumerState<_DaySheet> {
     final dayEnd = _key
         .add(const Duration(days: 1))
         .subtract(const Duration(seconds: 1));
+    _syncStreams(db, dayStart, dayEnd, accountId);
     return StreamBuilder<List<Wallet>>(
-      stream: db.watchWallets(),
+      stream: _walletsStream,
       builder: (context, wSnap) {
         // Wallet-kind lookup for the cash-basis rule, same as the
         // grid: a transfer counts as an expense only when its
@@ -554,11 +606,7 @@ class _DaySheetState extends ConsumerState<_DaySheet> {
           for (final w in (wSnap.data ?? const <Wallet>[])) w.id: w.kind,
         };
         return StreamBuilder<List<TransactionWithDetails>>(
-          stream: db.watchTransactionsInRange(
-            dayStart,
-            dayEnd,
-            accountId: accountId,
-          ),
+          stream: _txStream,
           builder: (context, snap) {
             final items = snap.data ?? const <TransactionWithDetails>[];
             var income = 0;

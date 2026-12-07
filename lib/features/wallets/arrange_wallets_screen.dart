@@ -155,7 +155,7 @@ class ArrangeWalletsScreen extends ConsumerWidget {
           IconButton(
             tooltip: l10n.walletDeleteWallet,
             onPressed: () => _confirmDelete(context, db, w),
-            icon: Icon(Icons.delete_outline, color: AppColors.expense),
+            icon: Icon(Icons.delete_outline, color: context.expense),
           ),
           const SizedBox(width: 4),
         ],
@@ -184,7 +184,7 @@ class ArrangeWalletsScreen extends ConsumerWidget {
               Haptics.medium();
               Navigator.pop(context, true);
             },
-            style: FilledButton.styleFrom(backgroundColor: AppColors.expense),
+            style: FilledButton.styleFrom(backgroundColor: context.expense),
             child: Text(l10n.commonDelete),
           ),
         ],

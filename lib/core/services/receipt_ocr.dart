@@ -41,8 +41,19 @@ class ReceiptScan {
 class ReceiptOcr {
   ReceiptOcr._();
 
+  static TextRecognizer? _recognizer;
+
+  static TextRecognizer _getRecognizer() =>
+      _recognizer ??= TextRecognizer(script: TextRecognitionScript.latin);
+
+  static Future<void> dispose() async {
+    final r = _recognizer;
+    _recognizer = null;
+    if (r != null) await r.close();
+  }
+
   static Future<ReceiptScan?> scan(String imagePath) async {
-    final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
+    final recognizer = _getRecognizer();
     try {
       final inputImage = InputImage.fromFilePath(imagePath);
       final result = await recognizer.processImage(inputImage);
@@ -66,8 +77,6 @@ class ReceiptOcr {
       return scan.hasData ? scan : null;
     } catch (e) {
       throw ReceiptOcrException('Text recognition failed: $e');
-    } finally {
-      await recognizer.close();
     }
   }
 }
@@ -109,7 +118,14 @@ int? parseIdrAmount(String token) {
   return v;
 }
 
-bool _looksLikeDateToken(String token) => token.contains('/');
+bool _looksLikeDateToken(String token) {
+  if (token.contains('/') || token.contains('-')) return true;
+  // Dotted calendar dates like 12.05.26, 12.05.2026, or 2026.05.12 (note:
+  // Indonesian thousands separators use 3 digits per group, never 2 digits).
+  return RegExp(
+    r'^(\d{1,2}\.\d{1,2}\.\d{2,4}|\d{4}\.\d{1,2}\.\d{1,2})$',
+  ).hasMatch(token);
+}
 
 bool _looksLikePhoneToken(String token) {
   final digits = token.replaceAll(RegExp(r'\D'), '');
@@ -121,7 +137,7 @@ bool _looksLikePhoneToken(String token) {
 /// and tiny noise numbers (quantities, item codes).
 List<int> amountsInLine(String line) {
   final out = <int>[];
-  for (final m in RegExp(r'[\d][\d.,]*').allMatches(line)) {
+  for (final m in RegExp(r'[\d][\d.,/-]*').allMatches(line)) {
     final token = m.group(0)!;
     if (_looksLikeDateToken(token)) continue;
     if (_looksLikePhoneToken(token)) continue;
@@ -381,20 +397,19 @@ const _knownMerchants = [
   'BreadTalk',
   'Roti O',
   'KFC',
-  'McDonald',
   "McDonald's",
+  'McDonald',
   'Pizza Hut',
   'Domino',
   'Burger King',
   'HokBen',
   'Hoka Hoka Bento',
-  'Sola ria',
-  'Soloria',
+  'Solaria',
   'Bakmi GM',
   'Sate Khas Senayan',
   'Warung Steak',
-  'Gacoan',
   'Mie Gacoan',
+  'Gacoan',
   'Richeese',
   'Mixue',
   'GoFood',
