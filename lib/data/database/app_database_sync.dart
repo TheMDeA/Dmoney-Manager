@@ -99,6 +99,20 @@ extension AppDatabaseSync on AppDatabase {
     }
   }
 
+  /// Explicit ORDER BY for bulk outbox enqueues so SQLite does not
+  /// scan the unique `sync_id` covering index in random UUID order
+  /// (which would place transfer-fee rows or subcategories ahead of
+  /// their parents across 100-row push batches). `category_keywords`
+  /// uses a composite primary key and has no `id` column.
+  String _bulkEnqueueOrderBy(String table) => switch (table) {
+    'categories' =>
+      ' ORDER BY CASE WHEN parent_id IS NULL THEN 0 ELSE 1 END, id',
+    'transactions' =>
+      ' ORDER BY CASE WHEN transfer_id IS NULL THEN 0 ELSE 1 END, id',
+    'category_keywords' => '',
+    _ => ' ORDER BY id',
+  };
+
   /// Resets sync state after a backup restore (P2 decision — see the
   /// concept doc §5). The restored database replaces every row, so
   /// pre-restore outbox entries describe row states that no longer
@@ -131,10 +145,11 @@ extension AppDatabaseSync on AppDatabase {
     await customStatement('DELETE FROM sync_conflicts');
     await customStatement('DELETE FROM sync_dead_letters');
     for (final table in tables) {
+      final orderBy = _bulkEnqueueOrderBy(table);
       await customStatement(
         "INSERT INTO sync_outbox (target_table, sync_id, op) "
         "SELECT '$table', sync_id, 'insert' FROM \"$table\" "
-        "WHERE sync_id <> ''",
+        "WHERE sync_id <> ''$orderBy",
       );
     }
     await customUpdate(
@@ -312,12 +327,13 @@ extension AppDatabaseSync on AppDatabase {
     var added = 0;
     await transaction(() async {
       for (final table in tables) {
+        final orderBy = _bulkEnqueueOrderBy(table);
         added += await customUpdate(
           'INSERT INTO sync_outbox (target_table, sync_id, op) '
           'SELECT ?, sync_id, ? FROM "$table" '
           'WHERE sync_id != ? '
           'AND NOT EXISTS (SELECT 1 FROM sync_outbox o '
-          'WHERE o.target_table = ? AND o.sync_id = "$table".sync_id)',
+          'WHERE o.target_table = ? AND o.sync_id = "$table".sync_id)$orderBy',
           variables: [
             Variable.withString(table),
             Variable.withString('insert'),

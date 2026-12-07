@@ -232,12 +232,27 @@ class SyncPushService {
     // Parents before children across the entire outbox (not just
     // inside each 100-row batch), so a chunked initial push or
     // restore never sends transactions before their wallets,
-    // categories, debts, or installment plans.
+    // categories, debts, or installment plans, nor a transfer-fee
+    // row or subcategory before its parent across batch boundaries.
+    final selfRefOrder = await _loadSelfRefOrder(activeEntries);
+    int selfRefRank(SyncOutboxData e) {
+      if (e.op == 'delete') return 0;
+      return switch (e.targetTable) {
+        'categories' => selfRefOrder.categoryDepths[e.syncId] ?? 0,
+        'transactions' =>
+          selfRefOrder.feeTxSyncIds.contains(e.syncId) ? 1 : 0,
+        _ => 0,
+      };
+    }
+
     activeEntries.sort((a, b) {
       final byTable =
           (_tablePriority[a.targetTable] ?? 99) -
           (_tablePriority[b.targetTable] ?? 99);
-      return byTable != 0 ? byTable : a.id.compareTo(b.id);
+      if (byTable != 0) return byTable;
+      final bySelfRef = selfRefRank(a) - selfRefRank(b);
+      if (bySelfRef != 0) return bySelfRef;
+      return a.id.compareTo(b.id);
     });
 
     final maps = await SyncReferenceMaps.load(db);
@@ -388,16 +403,18 @@ class SyncPushService {
         }
       }
 
-      // Parents before children; queued order inside each table
-      // (List.sort is stable), so a transfer stays ahead of its fee
-      // row and a plan ahead of its purchase expense.
+      // Parents before children; self-referencing parents before
+      // children; queued order inside each table (List.sort is
+      // stable), so a transfer stays ahead of its fee row and a plan
+      // ahead of its purchase expense.
       upserts.sort((a, b) {
         final byTable =
             (_tablePriority[a.entry.targetTable] ?? 99) -
             (_tablePriority[b.entry.targetTable] ?? 99);
-        return byTable != 0
-            ? byTable
-            : a.entry.id.compareTo(b.entry.id);
+        if (byTable != 0) return byTable;
+        final bySelfRef = selfRefRank(a.entry) - selfRefRank(b.entry);
+        if (bySelfRef != 0) return bySelfRef;
+        return a.entry.id.compareTo(b.entry.id);
       });
       final upsertGroups = <String, List<_PendingUpsert>>{};
       for (final u in upserts) {
@@ -414,6 +431,8 @@ class SyncPushService {
         };
         if (selfKey != null) {
           entry.value.sort((a, b) {
+            final byRank = selfRefRank(a.entry) - selfRefRank(b.entry);
+            if (byRank != 0) return byRank;
             final aHasRef = a.payload[selfKey] != null ? 1 : 0;
             final bHasRef = b.payload[selfKey] != null ? 1 : 0;
             return aHasRef - bHasRef;
@@ -467,6 +486,58 @@ class SyncPushService {
       error: fatalError,
       firstFailure: c.firstFailure,
     );
+  }
+
+  /// Loads self-reference ordering ranks for queued rows in
+  /// self-referencing tables (`categories.parent_id`,
+  /// `transactions.transfer_id`) so parents are pushed before children
+  /// across the *entire* outbox (across 100-row batches and chunked
+  /// `maxEntries` cycles), not only inside a single batch.
+  Future<({Map<String, int> categoryDepths, Set<String> feeTxSyncIds})>
+  _loadSelfRefOrder(List<SyncOutboxData> entries) async {
+    final hasCategories = entries.any(
+      (e) => e.targetTable == 'categories' && e.op != 'delete',
+    );
+    final hasTransactions = entries.any(
+      (e) => e.targetTable == 'transactions' && e.op != 'delete',
+    );
+
+    final categoryDepths = <String, int>{};
+    if (hasCategories) {
+      final cats = await db.select(db.categories).get();
+      final byId = {for (final c in cats) c.id: c};
+      int depthOf(Category c) {
+        var depth = 0;
+        var current = c;
+        final seen = <int>{current.id};
+        while (current.parentId != null) {
+          final parent = byId[current.parentId];
+          if (parent == null || !seen.add(parent.id)) break;
+          depth++;
+          current = parent;
+        }
+        return depth;
+      }
+      for (final c in cats) {
+        if (c.parentId != null) {
+          categoryDepths[c.syncId] = depthOf(c);
+        }
+      }
+    }
+
+    final feeTxSyncIds = <String>{};
+    if (hasTransactions) {
+      final feeRows = await (db.selectOnly(db.transactions)
+            ..addColumns([db.transactions.syncId])
+            ..where(db.transactions.transferId.isNotNull()))
+          .get();
+      for (final row in feeRows) {
+        final syncId = row.read(db.transactions.syncId);
+        if (syncId != null) feeTxSyncIds.add(syncId);
+      }
+    }
+
+    return (categoryDepths: categoryDepths, feeTxSyncIds: feeTxSyncIds);
   }
 
   /// Uploads a photo's bytes when its outbox entry is about to be

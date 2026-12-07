@@ -287,14 +287,15 @@ create table if not exists public.category_keywords (
 create or replace function public.set_server_updated_at()
 returns trigger
 language plpgsql
+set search_path = ''
 as $$
 begin
-  if (to_jsonb(new) - 'server_updated_at')
-     is not distinct from (to_jsonb(old) - 'server_updated_at') then
+  if (pg_catalog.to_jsonb(new) - 'server_updated_at')
+     is not distinct from (pg_catalog.to_jsonb(old) - 'server_updated_at') then
     new.server_updated_at = old.server_updated_at;
     return new;
   end if;
-  new.server_updated_at = now();
+  new.server_updated_at = pg_catalog.now();
   return new;
 end;
 $$;
@@ -375,87 +376,118 @@ create trigger trg_category_keywords_server_updated_at
 
 alter table public.accounts enable row level security;
 drop policy if exists accounts_owner_all on public.accounts;
-create policy accounts_owner_all on public.accounts for all
-  using (auth.uid() = owner_id)
-  with check (auth.uid() = owner_id);
+create policy accounts_owner_all on public.accounts
+  for all to authenticated
+  using ((select auth.uid()) = owner_id)
+  with check ((select auth.uid()) = owner_id);
 
 alter table public.categories enable row level security;
 drop policy if exists categories_owner_all on public.categories;
-create policy categories_owner_all on public.categories for all
-  using (auth.uid() = owner_id)
-  with check (auth.uid() = owner_id);
+create policy categories_owner_all on public.categories
+  for all to authenticated
+  using ((select auth.uid()) = owner_id)
+  with check ((select auth.uid()) = owner_id);
 
 alter table public.goals enable row level security;
 drop policy if exists goals_owner_all on public.goals;
-create policy goals_owner_all on public.goals for all
-  using (auth.uid() = owner_id)
-  with check (auth.uid() = owner_id);
+create policy goals_owner_all on public.goals
+  for all to authenticated
+  using ((select auth.uid()) = owner_id)
+  with check ((select auth.uid()) = owner_id);
 
 alter table public.wallets enable row level security;
 drop policy if exists wallets_owner_all on public.wallets;
-create policy wallets_owner_all on public.wallets for all
-  using (auth.uid() = owner_id)
-  with check (auth.uid() = owner_id);
+create policy wallets_owner_all on public.wallets
+  for all to authenticated
+  using ((select auth.uid()) = owner_id)
+  with check ((select auth.uid()) = owner_id);
 
 alter table public.installment_plans enable row level security;
 drop policy if exists installment_plans_owner_all on public.installment_plans;
-create policy installment_plans_owner_all on public.installment_plans for all
-  using (auth.uid() = owner_id)
-  with check (auth.uid() = owner_id);
+create policy installment_plans_owner_all on public.installment_plans
+  for all to authenticated
+  using ((select auth.uid()) = owner_id)
+  with check ((select auth.uid()) = owner_id);
 
 alter table public.debts enable row level security;
 drop policy if exists debts_owner_all on public.debts;
-create policy debts_owner_all on public.debts for all
-  using (auth.uid() = owner_id)
-  with check (auth.uid() = owner_id);
+create policy debts_owner_all on public.debts
+  for all to authenticated
+  using ((select auth.uid()) = owner_id)
+  with check ((select auth.uid()) = owner_id);
 
 alter table public.debt_payments enable row level security;
 drop policy if exists debt_payments_owner_all on public.debt_payments;
-create policy debt_payments_owner_all on public.debt_payments for all
-  using (auth.uid() = owner_id)
-  with check (auth.uid() = owner_id);
+create policy debt_payments_owner_all on public.debt_payments
+  for all to authenticated
+  using ((select auth.uid()) = owner_id)
+  with check ((select auth.uid()) = owner_id);
 
 alter table public.goal_deposits enable row level security;
 drop policy if exists goal_deposits_owner_all on public.goal_deposits;
-create policy goal_deposits_owner_all on public.goal_deposits for all
-  using (auth.uid() = owner_id)
-  with check (auth.uid() = owner_id);
+create policy goal_deposits_owner_all on public.goal_deposits
+  for all to authenticated
+  using ((select auth.uid()) = owner_id)
+  with check ((select auth.uid()) = owner_id);
 
 alter table public.recurring_transactions enable row level security;
 drop policy if exists recurring_transactions_owner_all on public.recurring_transactions;
-create policy recurring_transactions_owner_all on public.recurring_transactions for all
-  using (auth.uid() = owner_id)
-  with check (auth.uid() = owner_id);
+create policy recurring_transactions_owner_all on public.recurring_transactions
+  for all to authenticated
+  using ((select auth.uid()) = owner_id)
+  with check ((select auth.uid()) = owner_id);
 
 alter table public.transactions enable row level security;
 drop policy if exists transactions_owner_all on public.transactions;
-create policy transactions_owner_all on public.transactions for all
-  using (auth.uid() = owner_id)
-  with check (auth.uid() = owner_id);
+create policy transactions_owner_all on public.transactions
+  for all to authenticated
+  using ((select auth.uid()) = owner_id)
+  with check ((select auth.uid()) = owner_id);
 
 alter table public.transaction_photos enable row level security;
 drop policy if exists transaction_photos_owner_all on public.transaction_photos;
-create policy transaction_photos_owner_all on public.transaction_photos for all
-  using (auth.uid() = owner_id)
-  with check (auth.uid() = owner_id);
+create policy transaction_photos_owner_all on public.transaction_photos
+  for all to authenticated
+  using ((select auth.uid()) = owner_id)
+  with check ((select auth.uid()) = owner_id);
 
 alter table public.budgets enable row level security;
 drop policy if exists budgets_owner_all on public.budgets;
-create policy budgets_owner_all on public.budgets for all
-  using (auth.uid() = owner_id)
-  with check (auth.uid() = owner_id);
+create policy budgets_owner_all on public.budgets
+  for all to authenticated
+  using ((select auth.uid()) = owner_id)
+  with check ((select auth.uid()) = owner_id);
 
 alter table public.transaction_templates enable row level security;
 drop policy if exists transaction_templates_owner_all on public.transaction_templates;
-create policy transaction_templates_owner_all on public.transaction_templates for all
-  using (auth.uid() = owner_id)
-  with check (auth.uid() = owner_id);
+create policy transaction_templates_owner_all on public.transaction_templates
+  for all to authenticated
+  using ((select auth.uid()) = owner_id)
+  with check ((select auth.uid()) = owner_id);
 
 alter table public.category_keywords enable row level security;
 drop policy if exists category_keywords_owner_all on public.category_keywords;
-create policy category_keywords_owner_all on public.category_keywords for all
-  using (auth.uid() = owner_id)
-  with check (auth.uid() = owner_id);
+create policy category_keywords_owner_all on public.category_keywords
+  for all to authenticated
+  using ((select auth.uid()) = owner_id)
+  with check ((select auth.uid()) = owner_id);
+
+revoke all on table
+  public.accounts,
+  public.categories,
+  public.goals,
+  public.wallets,
+  public.installment_plans,
+  public.debts,
+  public.debt_payments,
+  public.goal_deposits,
+  public.recurring_transactions,
+  public.transactions,
+  public.transaction_photos,
+  public.budgets,
+  public.transaction_templates,
+  public.category_keywords
+from anon;
 
 -- --------------------------------------------------------------------------
 -- Pull indexes: every pull is
@@ -487,13 +519,36 @@ create index if not exists idx_category_keywords_pull on public.category_keyword
 -- bucket in Dashboard -> Storage instead (name: receipts, Private).
 -- --------------------------------------------------------------------------
 
-insert into storage.buckets (id, name, public)
-values ('receipts', 'receipts', false)
-on conflict (id) do nothing;
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'receipts',
+  'receipts',
+  false,
+  10485760,
+  array[
+    'image/jpeg',
+    'image/png',
+    'image/webp',
+    'image/heic',
+    'image/heif'
+  ]
+)
+on conflict (id) do update set
+  public = excluded.public,
+  file_size_limit = excluded.file_size_limit,
+  allowed_mime_types = excluded.allowed_mime_types;
 
 drop policy if exists receipts_owner_folder on storage.objects;
-create policy receipts_owner_folder on storage.objects for all
-  using (bucket_id = 'receipts' and (storage.foldername(name))[1] = auth.uid()::text)
-  with check (bucket_id = 'receipts' and (storage.foldername(name))[1] = auth.uid()::text);
+create policy receipts_owner_folder on storage.objects
+  for all to authenticated
+  using (bucket_id = 'receipts' and (storage.foldername(name))[1] = (select auth.uid())::text)
+  with check (bucket_id = 'receipts' and (storage.foldername(name))[1] = (select auth.uid())::text);
+
+do $$
+begin
+  if to_regprocedure('public.rls_auto_enable()') is not null then
+    execute 'revoke execute on function public.rls_auto_enable() from public, anon, authenticated';
+  end if;
+end $$;
 
 -- End of 0001_init.sql

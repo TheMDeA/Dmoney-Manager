@@ -27,22 +27,26 @@ create table if not exists public.sync_prefs (
 alter table public.sync_prefs enable row level security;
 
 drop policy if exists sync_prefs_owner_all on public.sync_prefs;
-create policy sync_prefs_owner_all on public.sync_prefs for all
-  using (auth.uid() = owner_id)
-  with check (auth.uid() = owner_id);
+create policy sync_prefs_owner_all on public.sync_prefs
+  for all to authenticated
+  using ((select auth.uid()) = owner_id)
+  with check ((select auth.uid()) = owner_id);
+
+revoke all on table public.sync_prefs from anon;
 
 -- Same trigger as 0001 (re-declared so this file works standalone).
 create or replace function public.set_server_updated_at()
 returns trigger
 language plpgsql
+set search_path = ''
 as $$
 begin
-  if (to_jsonb(new) - 'server_updated_at')
-     is not distinct from (to_jsonb(old) - 'server_updated_at') then
+  if (pg_catalog.to_jsonb(new) - 'server_updated_at')
+     is not distinct from (pg_catalog.to_jsonb(old) - 'server_updated_at') then
     new.server_updated_at = old.server_updated_at;
     return new;
   end if;
-  new.server_updated_at = now();
+  new.server_updated_at = pg_catalog.now();
   return new;
 end;
 $$;

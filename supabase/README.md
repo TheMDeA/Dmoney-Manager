@@ -20,10 +20,12 @@ No credit card is needed for the free tier.
 1. In the project dashboard, open the **SQL Editor** (left sidebar).
 2. Open **New query**, paste the entire contents of
    `supabase/migrations/0001_init.sql` from this repo, and press **Run**.
-   Then do the same for `supabase/migrations/0002_devices.sql` and
-   `supabase/migrations/0003_prefs.sql` (in order — 0001 first, 0002
-   second, 0003 third).
-3. It should finish with no errors. All three scripts are safe to run
+   Then do the same for `supabase/migrations/0002_devices.sql`,
+   `supabase/migrations/0003_prefs.sql`, and
+   `supabase/migrations/0004_harden_rls_and_triggers.sql` (in order —
+   `0001` first, `0002` second, `0003` third, `0004` fourth; `0004`
+   also upgrades an existing setup safely).
+3. It should finish with no errors. All four scripts are safe to run
    twice if anything looks off — just run them again.
 4. Quick check: open the **Table Editor** — you should see all 14 tables
    (`accounts`, `wallets`, `categories`, `transactions`,

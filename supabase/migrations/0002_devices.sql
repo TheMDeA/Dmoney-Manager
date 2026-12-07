@@ -21,9 +21,12 @@ create table if not exists public.devices (
 alter table public.devices enable row level security;
 
 drop policy if exists devices_owner_all on public.devices;
-create policy devices_owner_all on public.devices for all
-  using (auth.uid() = owner_id)
-  with check (auth.uid() = owner_id);
+create policy devices_owner_all on public.devices
+  for all to authenticated
+  using ((select auth.uid()) = owner_id)
+  with check ((select auth.uid()) = owner_id);
+
+revoke all on table public.devices from anon;
 
 create index if not exists idx_devices_owner_seen
   on public.devices (owner_id, last_seen_at desc);

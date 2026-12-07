@@ -237,6 +237,250 @@ void main() {
       expect(remote.upserts, isEmpty);
       expect(await outboxCount(), 1);
     });
+
+    test(
+        'bulk enqueue orders parent transfer before fee row across 100-row batches',
+        () async {
+      final walletA = await makeWallet('Cash', 'cash');
+      final walletB = await makeWallet('Bank', 'bank');
+      final food = await foodId();
+      final transferId = await db.addTransfer(
+        fromWalletId: walletA,
+        toWalletId: walletB,
+        amount: 10000,
+        fee: 500,
+      );
+      const feeSyncId = '00000000-0000-4000-8000-000000000001';
+      const parentSyncId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+      await (db.update(db.transactions)
+            ..where((t) => t.id.equals(transferId)))
+          .write(const TransactionsCompanion(syncId: Value(parentSyncId)));
+      await (db.update(db.transactions)
+            ..where((t) => t.transferId.equals(transferId)))
+          .write(const TransactionsCompanion(syncId: Value(feeSyncId)));
+
+      await db.transaction(() async {
+        for (var i = 0; i < 120; i++) {
+          final idStr = i.toString().padLeft(12, '0');
+          await db.into(db.transactions).insert(
+            TransactionsCompanion.insert(
+              walletId: walletA,
+              categoryId: food,
+              kind: 'expense',
+              amount: 1000 + i,
+              date: DateTime(2026, 11, 1),
+              syncId: Value('50000000-0000-4000-8000-$idStr'),
+            ),
+          );
+        }
+      });
+
+      Future<void> verifyBulkDrain() async {
+        final entries = await (db.select(db.syncOutbox)
+              ..where((o) => o.targetTable.equals('transactions')))
+            .get();
+        final parentEntry = entries.firstWhere((e) => e.syncId == parentSyncId);
+        final feeEntry = entries.firstWhere((e) => e.syncId == feeSyncId);
+        expect(parentEntry.id, lessThan(feeEntry.id));
+
+        final remote = FakeSyncRemote()..enforceSelfFks = true;
+        while (true) {
+          final r = await pusher(remote).pushNow(maxEntries: 100);
+          expect(r.failed, 0);
+          expect(r.error, isNull);
+          if (r.remaining == 0) break;
+        }
+        final txBatches = [
+          for (final u in remote.upserts)
+            if (u.table == 'transactions') u.rows,
+        ];
+        final parentBatchIdx = txBatches.indexWhere(
+          (rows) => rows.any((r) => r['sync_id'] == parentSyncId),
+        );
+        final feeBatchIdx = txBatches.indexWhere(
+          (rows) => rows.any((r) => r['sync_id'] == feeSyncId),
+        );
+        expect(parentBatchIdx, isNot(-1));
+        expect(feeBatchIdx, isNot(-1));
+        expect(parentBatchIdx, lessThan(feeBatchIdx));
+      }
+
+      // 1. resetSyncAfterRestore
+      await db.resetSyncAfterRestore();
+      await verifyBulkDrain();
+
+      // 2. enqueueAllRowsForInitialPush
+      await db.customStatement('DELETE FROM sync_outbox');
+      await db.customStatement('DELETE FROM sync_pushed');
+      await db.enqueueAllRowsForInitialPush();
+      await verifyBulkDrain();
+    });
+
+    test(
+        'global push sort puts parent transfer before fee row across maxEntries cycles even when outbox is inverted',
+        () async {
+      final walletA = await makeWallet('Cash', 'cash');
+      final walletB = await makeWallet('Bank', 'bank');
+      final food = await foodId();
+      final transferId = await db.addTransfer(
+        fromWalletId: walletA,
+        toWalletId: walletB,
+        amount: 10000,
+        fee: 500,
+      );
+      const feeSyncId = '00000000-0000-4000-8000-000000000001';
+      const parentSyncId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+      await (db.update(db.transactions)
+            ..where((t) => t.id.equals(transferId)))
+          .write(const TransactionsCompanion(syncId: Value(parentSyncId)));
+      await (db.update(db.transactions)
+            ..where((t) => t.transferId.equals(transferId)))
+          .write(const TransactionsCompanion(syncId: Value(feeSyncId)));
+
+      final fillerIds = <String>[];
+      await db.transaction(() async {
+        for (var i = 0; i < 170; i++) {
+          final idStr = i.toString().padLeft(12, '0');
+          final sid = '50000000-0000-4000-8000-$idStr';
+          fillerIds.add(sid);
+          await db.into(db.transactions).insert(
+            TransactionsCompanion.insert(
+              walletId: walletA,
+              categoryId: food,
+              kind: 'expense',
+              amount: 1000 + i,
+              date: DateTime(2026, 11, 1),
+              syncId: Value(sid),
+            ),
+          );
+        }
+      });
+
+      // Populate non-transaction tables cleanly, then manually invert
+      // transactions in sync_outbox: fee row FIRST, 60 fillers, parent
+      // transfer, then 110 more fillers — so fee starts ahead of parent
+      // in sync_outbox, yet global push sorting lands parent in cycle 1
+      // and pushes fee into a later cycle.
+      await db.resetSyncAfterRestore();
+      await db.customStatement(
+        "DELETE FROM sync_outbox WHERE target_table = 'transactions'",
+      );
+      await db.transaction(() async {
+        await db.into(db.syncOutbox).insert(
+          SyncOutboxCompanion.insert(
+            targetTable: 'transactions',
+            syncId: feeSyncId,
+            op: 'insert',
+          ),
+        );
+        for (final sid in fillerIds.take(60)) {
+          await db.into(db.syncOutbox).insert(
+            SyncOutboxCompanion.insert(
+              targetTable: 'transactions',
+              syncId: sid,
+              op: 'insert',
+            ),
+          );
+        }
+        await db.into(db.syncOutbox).insert(
+          SyncOutboxCompanion.insert(
+            targetTable: 'transactions',
+            syncId: parentSyncId,
+            op: 'insert',
+          ),
+        );
+        for (final sid in fillerIds.skip(60)) {
+          await db.into(db.syncOutbox).insert(
+            SyncOutboxCompanion.insert(
+              targetTable: 'transactions',
+              syncId: sid,
+              op: 'insert',
+            ),
+          );
+        }
+      });
+
+      final remote = FakeSyncRemote()..enforceSelfFks = true;
+      while (true) {
+        final r = await pusher(remote).pushNow(maxEntries: 100);
+        expect(r.failed, 0);
+        expect(r.error, isNull);
+        if (r.remaining == 0) break;
+      }
+
+      final txBatches = [
+        for (final u in remote.upserts)
+          if (u.table == 'transactions') u.rows,
+      ];
+      final parentBatchIdx = txBatches.indexWhere(
+        (rows) => rows.any((r) => r['sync_id'] == parentSyncId),
+      );
+      final feeBatchIdx = txBatches.indexWhere(
+        (rows) => rows.any((r) => r['sync_id'] == feeSyncId),
+      );
+      expect(parentBatchIdx, isNot(-1));
+      expect(feeBatchIdx, isNot(-1));
+      expect(parentBatchIdx, lessThan(feeBatchIdx));
+      expect(remote.serverRows.containsKey(feeSyncId), isTrue);
+      expect(remote.serverRows.containsKey(parentSyncId), isTrue);
+    });
+
+    test(
+        'self-referencing categories push parent before subcategory across 100-row batches',
+        () async {
+      const parentCatSyncId = 'ffffffff-0000-4000-8000-000000000001';
+      const childCatSyncId = '00000000-0000-4000-8000-000000000002';
+      final parentCatId = await db.addCategory(
+        CategoriesCompanion.insert(
+          name: 'Parent Cat',
+          kind: 'expense',
+          syncId: const Value(parentCatSyncId),
+        ),
+      );
+      await db.addCategory(
+        CategoriesCompanion.insert(
+          name: 'Child Cat',
+          kind: 'expense',
+          parentId: Value(parentCatId),
+          syncId: const Value(childCatSyncId),
+        ),
+      );
+      await db.transaction(() async {
+        for (var i = 0; i < 105; i++) {
+          final idStr = i.toString().padLeft(12, '0');
+          await db.into(db.categories).insert(
+            CategoriesCompanion.insert(
+              name: 'Sibling $i',
+              kind: 'expense',
+              syncId: Value('50000000-0000-4000-8000-$idStr'),
+            ),
+          );
+        }
+      });
+
+      await db.resetSyncAfterRestore();
+      final remote = FakeSyncRemote()..enforceSelfFks = true;
+      while (true) {
+        final r = await pusher(remote).pushNow(maxEntries: 100);
+        expect(r.failed, 0);
+        expect(r.error, isNull);
+        if (r.remaining == 0) break;
+      }
+
+      final catBatches = [
+        for (final u in remote.upserts)
+          if (u.table == 'categories') u.rows,
+      ];
+      final parentBatchIdx = catBatches.indexWhere(
+        (rows) => rows.any((r) => r['sync_id'] == parentCatSyncId),
+      );
+      final childBatchIdx = catBatches.indexWhere(
+        (rows) => rows.any((r) => r['sync_id'] == childCatSyncId),
+      );
+      expect(parentBatchIdx, isNot(-1));
+      expect(childBatchIdx, isNot(-1));
+      expect(parentBatchIdx, lessThan(childBatchIdx));
+    });
   });
 
   group('ack and failure', () {
@@ -757,6 +1001,7 @@ class FakeSyncRemote implements SyncRemote {
   int downloadCalls = 0;
   bool failAll = false;
   bool failGroups = false;
+  bool enforceSelfFks = false;
   int fatalNextCount = 0;
   // Sync ids whose tombstone upsert fails 23502 — the row existed
   // when the push checked, but was gone by the time the tombstone
@@ -775,6 +1020,24 @@ class FakeSyncRemote implements SyncRemote {
     if (failAll) throw Exception('upsert failed');
     if (failGroups && rows.length > 1) {
       throw Exception('group upsert failed');
+    }
+    if (enforceSelfFks &&
+        (table == 'transactions' || table == 'categories')) {
+      final fkCol = table == 'transactions' ? 'transfer_id' : 'parent_id';
+      final batchIds = {for (final r in rows) r['sync_id'] as String};
+      for (final r in rows) {
+        final target = r[fkCol] as String?;
+        if (target != null &&
+            !serverRows.containsKey(target) &&
+            !batchIds.contains(target)) {
+          throw PostgrestException(
+            message:
+                'insert or update on table "$table" violates foreign key constraint "${table}_${fkCol}_fkey"',
+            code: '23503',
+            details: 'Key is not present in table "$table".',
+          );
+        }
+      }
     }
     upserts.add((table: table, rows: rows));
     for (final row in rows) {
