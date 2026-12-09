@@ -123,6 +123,19 @@ class LockEnabledNotifier extends Notifier<bool> {
 final lockEnabledProvider =
     NotifierProvider<LockEnabledNotifier, bool>(LockEnabledNotifier.new);
 
+class LockTimeoutNotifier extends Notifier<int> {
+  @override
+  int build() => AppPrefs.lockTimeoutSeconds;
+
+  Future<void> set(int seconds) async {
+    await AppPrefs.setLockTimeoutSeconds(seconds);
+    state = AppPrefs.lockTimeoutSeconds;
+  }
+}
+
+final lockTimeoutProvider =
+    NotifierProvider<LockTimeoutNotifier, int>(LockTimeoutNotifier.new);
+
 class HapticsEnabledNotifier extends Notifier<bool> {
   @override
   bool build() => AppPrefs.hapticsEnabled;

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -67,7 +69,7 @@ class MoneyManagerApp extends ConsumerWidget {
               // runs Drive auto backups on app enter/exit, and locks on pause.
               child: QuickAddListener(
                 child: AutoBackupListener(
-                  child: _AppLockLifecycle(
+                  child: AppLockLifecycle(
                     child: Stack(
                       children: [
                         child!,
@@ -109,17 +111,32 @@ class MoneyManagerApp extends ConsumerWidget {
   }
 }
 
-class _AppLockLifecycle extends ConsumerStatefulWidget {
-  const _AppLockLifecycle({required this.child});
+/// Manages re-locking the app after it moves to the background.
+///
+/// When [lockTimeoutProvider] is `0` (default), locks immediately on
+/// [AppLifecycleState.paused]. When > 0, records the first pause
+/// timestamp and starts a background timer; on [AppLifecycleState.resumed],
+/// cancels the timer and locks if elapsed wall-clock time meets or
+/// exceeds the timeout (or is negative from a backwards clock jump).
+class AppLockLifecycle extends ConsumerStatefulWidget {
+  const AppLockLifecycle({
+    super.key,
+    required this.child,
+    this.now = DateTime.now,
+  });
 
   final Widget child;
+  final DateTime Function() now;
 
   @override
-  ConsumerState<_AppLockLifecycle> createState() => _AppLockLifecycleState();
+  ConsumerState<AppLockLifecycle> createState() => _AppLockLifecycleState();
 }
 
-class _AppLockLifecycleState extends ConsumerState<_AppLockLifecycle>
+class _AppLockLifecycleState extends ConsumerState<AppLockLifecycle>
     with WidgetsBindingObserver {
+  DateTime? _pausedAt;
+  Timer? _lockTimer;
+
   @override
   void initState() {
     super.initState();
@@ -128,19 +145,86 @@ class _AppLockLifecycleState extends ConsumerState<_AppLockLifecycle>
 
   @override
   void dispose() {
+    _clearBackgroundState();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused && ref.read(lockEnabledProvider)) {
+  void _clearBackgroundState() {
+    _lockTimer?.cancel();
+    _lockTimer = null;
+    _pausedAt = null;
+  }
+
+  void _onBackgroundTimerExpired() {
+    _lockTimer = null;
+    final pausedAt = _pausedAt;
+    if (!mounted || pausedAt == null) return;
+    if (!ref.read(lockEnabledProvider) || ref.read(lockedProvider)) {
+      _pausedAt = null;
+      return;
+    }
+    final timeoutSeconds = ref.read(lockTimeoutProvider);
+    final timeout = Duration(seconds: timeoutSeconds);
+    final elapsed = widget.now().difference(pausedAt);
+    if (timeoutSeconds <= 0 || elapsed.isNegative || elapsed >= timeout) {
+      _pausedAt = null;
       ref.read(lockedProvider.notifier).lock();
+    } else {
+      _lockTimer = Timer(timeout - elapsed, _onBackgroundTimerExpired);
     }
   }
 
   @override
-  Widget build(BuildContext context) => widget.child;
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      if (!ref.read(lockEnabledProvider) || ref.read(lockedProvider)) {
+        _clearBackgroundState();
+        return;
+      }
+      final timeoutSeconds = ref.read(lockTimeoutProvider);
+      if (timeoutSeconds <= 0) {
+        _clearBackgroundState();
+        ref.read(lockedProvider.notifier).lock();
+        return;
+      }
+      // Keep the initial pause time if `paused` fires again before
+      // `resumed`, so repeated pause callbacks cannot extend the window.
+      _pausedAt ??= widget.now();
+      _lockTimer ??= Timer(
+        Duration(seconds: timeoutSeconds),
+        _onBackgroundTimerExpired,
+      );
+    } else if (state == AppLifecycleState.resumed) {
+      _lockTimer?.cancel();
+      _lockTimer = null;
+      final pausedAt = _pausedAt;
+      _pausedAt = null;
+      if (pausedAt == null ||
+          !ref.read(lockEnabledProvider) ||
+          ref.read(lockedProvider)) {
+        return;
+      }
+      final timeoutSeconds = ref.read(lockTimeoutProvider);
+      final elapsed = widget.now().difference(pausedAt);
+      if (timeoutSeconds <= 0 ||
+          elapsed.isNegative ||
+          elapsed >= Duration(seconds: timeoutSeconds)) {
+        ref.read(lockedProvider.notifier).lock();
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen<bool>(lockEnabledProvider, (_, enabled) {
+      if (!enabled) _clearBackgroundState();
+    });
+    ref.listen<bool>(lockedProvider, (_, locked) {
+      if (locked) _clearBackgroundState();
+    });
+    return widget.child;
+  }
 }
 
 /// Minimal brand splash shown while the database opens.

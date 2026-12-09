@@ -33,6 +33,21 @@ class AppPrefs {
   static Future<void> setLockEnabled(bool v) =>
       _p.setBool('lockEnabled', v);
 
+  /// Supported background auto-lock timeouts in seconds (`0` = immediately).
+  static const lockTimeoutOptions = <int>[0, 30, 60, 300, 900, 1800];
+
+  /// Background grace period before re-locking, in seconds.
+  /// `0` locks immediately when backgrounded (default).
+  static int get lockTimeoutSeconds {
+    final stored = _p.getInt('lockTimeoutSeconds') ?? 0;
+    return lockTimeoutOptions.contains(stored) ? stored : 0;
+  }
+
+  static Future<void> setLockTimeoutSeconds(int seconds) => _p.setInt(
+    'lockTimeoutSeconds',
+    lockTimeoutOptions.contains(seconds) ? seconds : 0,
+  );
+
   // ------------------------------ balance --------------------------------
   /// Whether the Home balance amounts are hidden. Persisted (not just
   /// screen state) because the shell's PageView disposes tabs more

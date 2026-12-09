@@ -43,6 +43,7 @@ class BackupService {
     'drive_auto_backup',
     'pinHash',
     'lockEnabled',
+    'lockTimeoutSeconds',
     'syncDeviceId',
     'syncPrefsUpdatedAt',
     'syncAccountIds',

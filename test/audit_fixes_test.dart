@@ -194,6 +194,7 @@ void main() {
       SharedPreferences.setMockInitialValues({
         'pinHash': 'secret-pin-hash',
         'lockEnabled': true,
+        'lockTimeoutSeconds': 300,
         'drive_account_email': 'user@example.com',
         'syncDeviceId': 'dev-xyz',
         'currencyCode': 'USD',
@@ -223,6 +224,7 @@ void main() {
       expect(exportedPrefs['currencyCode'], 'USD');
       expect(exportedPrefs.containsKey('pinHash'), isFalse);
       expect(exportedPrefs.containsKey('lockEnabled'), isFalse);
+      expect(exportedPrefs.containsKey('lockTimeoutSeconds'), isFalse);
       expect(exportedPrefs.containsKey('drive_account_email'), isFalse);
       expect(exportedPrefs.containsKey('syncDeviceId'), isFalse);
 

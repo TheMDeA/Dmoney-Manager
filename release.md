@@ -1,7 +1,5 @@
-## [3.1.5] - 2026-12-07
+## [3.1.6] - 2026-12-09
 
-### Fixed
-- Online sync push ordering: bulk outbox enqueues (`resetSyncAfterRestore`, `enqueueAllRowsForInitialPush`) now explicitly order parent rows before self-referencing children instead of following SQLite's `sync_id` index in alphabetical UUID order, and `SyncPushService.pushNow` globally sorts parent transfers and parent categories ahead of transfer-fee rows and subcategories across all 100-row batches and chunked cycles — eliminating intermittent `transactions_transfer_id_fkey` (`23503`) push failures and slow per-row fallback loops.
-
-### Security
-- Hardened Supabase SQL migrations (`0001`–`0004`): updated `public.set_server_updated_at()` with a fixed `search_path = ''` and no-op update guard, scoped all 16 table RLS policies and the `receipts` Storage policy `TO authenticated` using `(select auth.uid())`, revoked unused `anon` table privileges and direct `EXECUTE` on `public.rls_auto_enable()`, and configured a 10 MiB size cap + image MIME allowlist on the private `receipts` bucket.
+### Added
+- Configurable **Auto-lock timeout** setting under **Settings → Security** (when Password protection is enabled), letting you choose a background grace period before the PIN lock engages (`Immediately`, `30 seconds`, `1 minute`, `5 minutes`, `15 minutes`, or `30 minutes`; defaults to `Immediately`).
+- Background timeout handling in `AppLockLifecycle` using both a background timer and wall-clock elapsed check on resume (including deep sleep and backwards clock-jump protection), with English & Indonesian translations and device-local backup scrubbing (`lockTimeoutSeconds`).

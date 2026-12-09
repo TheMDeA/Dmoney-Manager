@@ -715,6 +715,27 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
+  String get settingsLockTimeout => 'Waktu kunci otomatis';
+
+  @override
+  String get settingsLockTimeoutImmediately => 'Segera';
+
+  @override
+  String get settingsLockTimeout30Seconds => '30 detik';
+
+  @override
+  String get settingsLockTimeout1Minute => '1 menit';
+
+  @override
+  String get settingsLockTimeout5Minutes => '5 menit';
+
+  @override
+  String get settingsLockTimeout15Minutes => '15 menit';
+
+  @override
+  String get settingsLockTimeout30Minutes => '30 menit';
+
+  @override
   String get settingsNotifFootnote =>
       'Pengingat dijadwalkan di perangkat ini saat utang dengan tanggal jatuh tempo ditambahkan.';
 

@@ -1209,6 +1209,48 @@ abstract class AppLocalizations {
   /// **'You\'re on the latest version ({version})'**
   String settingsLatestVersion(Object version);
 
+  /// No description provided for @settingsLockTimeout.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-lock timeout'**
+  String get settingsLockTimeout;
+
+  /// No description provided for @settingsLockTimeoutImmediately.
+  ///
+  /// In en, this message translates to:
+  /// **'Immediately'**
+  String get settingsLockTimeoutImmediately;
+
+  /// No description provided for @settingsLockTimeout30Seconds.
+  ///
+  /// In en, this message translates to:
+  /// **'30 seconds'**
+  String get settingsLockTimeout30Seconds;
+
+  /// No description provided for @settingsLockTimeout1Minute.
+  ///
+  /// In en, this message translates to:
+  /// **'1 minute'**
+  String get settingsLockTimeout1Minute;
+
+  /// No description provided for @settingsLockTimeout5Minutes.
+  ///
+  /// In en, this message translates to:
+  /// **'5 minutes'**
+  String get settingsLockTimeout5Minutes;
+
+  /// No description provided for @settingsLockTimeout15Minutes.
+  ///
+  /// In en, this message translates to:
+  /// **'15 minutes'**
+  String get settingsLockTimeout15Minutes;
+
+  /// No description provided for @settingsLockTimeout30Minutes.
+  ///
+  /// In en, this message translates to:
+  /// **'30 minutes'**
+  String get settingsLockTimeout30Minutes;
+
   /// No description provided for @settingsNotifFootnote.
   ///
   /// In en, this message translates to:

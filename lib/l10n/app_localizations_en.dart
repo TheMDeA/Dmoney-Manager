@@ -716,6 +716,27 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get settingsLockTimeout => 'Auto-lock timeout';
+
+  @override
+  String get settingsLockTimeoutImmediately => 'Immediately';
+
+  @override
+  String get settingsLockTimeout30Seconds => '30 seconds';
+
+  @override
+  String get settingsLockTimeout1Minute => '1 minute';
+
+  @override
+  String get settingsLockTimeout5Minutes => '5 minutes';
+
+  @override
+  String get settingsLockTimeout15Minutes => '15 minutes';
+
+  @override
+  String get settingsLockTimeout30Minutes => '30 minutes';
+
+  @override
   String get settingsNotifFootnote =>
       'Reminders are scheduled on this device when you add a debt with a due date.';
 

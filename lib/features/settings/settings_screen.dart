@@ -91,6 +91,45 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
   }
 
+  String _lockTimeoutLabel(AppLocalizations l10n, int seconds) =>
+      switch (seconds) {
+        30 => l10n.settingsLockTimeout30Seconds,
+        60 => l10n.settingsLockTimeout1Minute,
+        300 => l10n.settingsLockTimeout5Minutes,
+        900 => l10n.settingsLockTimeout15Minutes,
+        1800 => l10n.settingsLockTimeout30Minutes,
+        _ => l10n.settingsLockTimeoutImmediately,
+      };
+
+  Future<void> _pickLockTimeout(BuildContext context, int current) async {
+    final l10n = AppLocalizations.of(context)!;
+    final picked = await showDialog<int>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(l10n.settingsLockTimeout),
+        contentPadding: const EdgeInsets.symmetric(vertical: 8),
+        content: RadioGroup<int>(
+          groupValue: current,
+          onChanged: (v) => Navigator.of(context).pop(v),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final seconds in AppPrefs.lockTimeoutOptions)
+                RadioListTile<int>(
+                  value: seconds,
+                  title: Text(_lockTimeoutLabel(l10n, seconds)),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (picked == null || !context.mounted) return;
+    if (picked != current) {
+      await ref.read(lockTimeoutProvider.notifier).set(picked);
+    }
+  }
+
   Future<void> _checkForUpdates() async {
     if (_checking) return;
     setState(() => _checking = true);
@@ -129,6 +168,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       }
     });
     final lockEnabled = ref.watch(lockEnabledProvider);
+    final lockTimeout = ref.watch(lockTimeoutProvider);
     final themeMode = ref.watch(themeModeProvider);
     final hapticsEnabled = ref.watch(hapticsEnabledProvider);
     final languageCode = ref.watch(appLocaleProvider);
@@ -235,7 +275,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     value: lockEnabled,
                     onChanged: (v) => _toggleLock(context, ref, v),
                   ),
-                  if (lockEnabled)
+                  if (lockEnabled) ...[
+                    _tile(
+                      context,
+                      icon: Icons.timer_outlined,
+                      title: l10n.settingsLockTimeout,
+                      subtitle: _lockTimeoutLabel(l10n, lockTimeout),
+                      onTap: () => _pickLockTimeout(context, lockTimeout),
+                    ),
                     _tile(
                       context,
                       icon: Icons.password_outlined,
@@ -247,6 +294,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         ),
                       ),
                     ),
+                  ],
                   _sectionHeader(context, l10n.settingsSectionAppearance),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),

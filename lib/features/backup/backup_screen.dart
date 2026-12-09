@@ -550,6 +550,7 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
       // Prefs were restored too — re-read the cached ones.
       ref.invalidate(themeModeProvider);
       ref.invalidate(lockEnabledProvider);
+      ref.invalidate(lockTimeoutProvider);
       ref.invalidate(displayNameProvider);
       ref.invalidate(selectedAccountProvider);
       setState(() => _status = l10n.backupRestoreComplete);
