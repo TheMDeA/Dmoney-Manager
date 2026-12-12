@@ -2450,6 +2450,114 @@ class AppLocalizationsId extends AppLocalizations {
       'Dompet untuk rencana ini tidak ditemukan.';
 
   @override
+  String paylaterTabActive(int count) {
+    return 'Aktif ($count)';
+  }
+
+  @override
+  String paylaterTabCompleted(int count) {
+    return 'Selesai ($count)';
+  }
+
+  @override
+  String paylaterCompletedSummary(String amount, int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count cicilan',
+    );
+    return '$amount dibayar · $_temp0';
+  }
+
+  @override
+  String get paylaterAllPaidOff => 'Semua cicilan sudah lunas.';
+
+  @override
+  String get paylaterNoActivePlans => 'Tidak ada rencana aktif.';
+
+  @override
+  String get paylaterNoCompletedPlans => 'Belum ada rencana yang selesai.';
+
+  @override
+  String get paylaterOverdue => 'Terlambat';
+
+  @override
+  String get paylaterDueToday => 'Jatuh tempo hari ini';
+
+  @override
+  String get paylaterDueSoon => 'Segera jatuh tempo';
+
+  @override
+  String get paylaterUpcomingBills => 'Tagihan mendatang';
+
+  @override
+  String paylaterBillCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count tagihan',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String paylaterProviderNextBill(String date, String amount) {
+    return 'Jatuh tempo $date · $amount';
+  }
+
+  @override
+  String get paylaterZeroPromoChip => 'Promo 0%';
+
+  @override
+  String get paylaterCustomMonthlyChip => 'Cicilan kustom';
+
+  @override
+  String get paylaterCustomMonthlyLabel => 'Cicilan per bulan';
+
+  @override
+  String get paylaterEnterMonthly => 'Masukkan nominal cicilan per bulan';
+
+  @override
+  String paylaterPaySheetTitle(String plan) {
+    return 'Bayar $plan';
+  }
+
+  @override
+  String get paylaterPayOneInstallment => 'Bayar 1 cicilan';
+
+  @override
+  String paylaterPayOffRemaining(int count) {
+    return 'Lunasi semua ($count tersisa)';
+  }
+
+  @override
+  String get paylaterPayCustomCountLabel => 'Bayar beberapa cicilan';
+
+  @override
+  String paylaterPayCountAction(int count, String amount) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count cicilan',
+    );
+    return 'Bayar $_temp0 ($amount)';
+  }
+
+  @override
+  String paylaterPaidOffPlan(String amount, String plan) {
+    return '$plan lunas ($amount)';
+  }
+
+  @override
+  String paylaterPaidMultipleInstallments(
+    String amount,
+    int count,
+    String plan,
+  ) {
+    return 'Dibayar $count cicilan ($amount) untuk $plan';
+  }
+
+  @override
   String get walletAddWallet => 'Tambah dompet';
 
   @override

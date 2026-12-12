@@ -55,6 +55,33 @@ extension AppDatabaseTransactions on AppDatabase {
     });
   }
 
+  /// The expense category paylater installment fees/interest are booked
+  /// under. Created lazily on first rated/fee installment payment so
+  /// 0%-only users never see an unused category.
+  Future<int> get paylaterFeeCategoryId async {
+    final existing =
+        await (select(categories)..where(
+              (c) => c.kind.equals('expense') & c.name.equals('Paylater fee'),
+            ))
+            .get();
+    if (existing.isNotEmpty) return existing.first.id;
+    return transaction(() async {
+      final syncId = _newSyncId();
+      final id = await into(categories).insert(
+        CategoriesCompanion.insert(
+          name: 'Paylater fee',
+          iconKey: const Value('receipt'),
+          colorHex: const Value('#F97316'),
+          kind: 'expense',
+          syncId: Value(syncId),
+          updatedAt: Value(DateTime.now()),
+        ),
+      );
+      await _enqueueOutbox('categories', syncId, 'insert');
+      return id;
+    });
+  }
+
   /// The income category interest credits are booked under. Created on
   /// first use — existing installs never re-run the seed. Mirrors
   /// [feeCategoryId], except this one is user-visible: it appears in
@@ -339,6 +366,8 @@ extension AppDatabaseTransactions on AppDatabase {
     DateTime? date,
     int fee = 0,
     int? planId,
+    int? feeCategory,
+    String feeNote = 'Transfer fee',
   }) {
     return transaction(() async {
       final catId = await transferCategoryId;
@@ -366,10 +395,10 @@ extension AppDatabaseTransactions on AppDatabase {
         await into(transactions).insert(
           TransactionsCompanion.insert(
             walletId: fromWalletId,
-            categoryId: await feeCategoryId,
+            categoryId: feeCategory ?? await feeCategoryId,
             kind: 'expense',
             amount: fee,
-            note: const Value('Transfer fee'),
+            note: Value(feeNote),
             date: when,
             transferId: Value(id),
             syncId: Value(feeSyncId),

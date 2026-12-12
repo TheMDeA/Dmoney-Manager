@@ -2454,6 +2454,117 @@ class AppLocalizationsEn extends AppLocalizations {
   String get paylaterWalletNotFound => 'Wallet not found for this plan.';
 
   @override
+  String paylaterTabActive(int count) {
+    return 'Active ($count)';
+  }
+
+  @override
+  String paylaterTabCompleted(int count) {
+    return 'Completed ($count)';
+  }
+
+  @override
+  String paylaterCompletedSummary(String amount, int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count installments',
+      one: '1 installment',
+    );
+    return '$amount paid · $_temp0';
+  }
+
+  @override
+  String get paylaterAllPaidOff => 'All installments are paid off.';
+
+  @override
+  String get paylaterNoActivePlans => 'No active plans.';
+
+  @override
+  String get paylaterNoCompletedPlans => 'No completed plans yet.';
+
+  @override
+  String get paylaterOverdue => 'Overdue';
+
+  @override
+  String get paylaterDueToday => 'Due today';
+
+  @override
+  String get paylaterDueSoon => 'Due soon';
+
+  @override
+  String get paylaterUpcomingBills => 'Upcoming bills';
+
+  @override
+  String paylaterBillCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count bills',
+      one: '1 bill',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String paylaterProviderNextBill(String date, String amount) {
+    return 'Due $date · $amount';
+  }
+
+  @override
+  String get paylaterZeroPromoChip => '0% promo';
+
+  @override
+  String get paylaterCustomMonthlyChip => 'Custom monthly';
+
+  @override
+  String get paylaterCustomMonthlyLabel => 'Monthly installment';
+
+  @override
+  String get paylaterEnterMonthly => 'Enter the monthly installment amount';
+
+  @override
+  String paylaterPaySheetTitle(String plan) {
+    return 'Pay $plan';
+  }
+
+  @override
+  String get paylaterPayOneInstallment => 'Pay 1 installment';
+
+  @override
+  String paylaterPayOffRemaining(int count) {
+    return 'Pay off all ($count left)';
+  }
+
+  @override
+  String get paylaterPayCustomCountLabel => 'Pay multiple installments';
+
+  @override
+  String paylaterPayCountAction(int count, String amount) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count installments',
+      one: '1 installment',
+    );
+    return 'Pay $_temp0 ($amount)';
+  }
+
+  @override
+  String paylaterPaidOffPlan(String amount, String plan) {
+    return 'Paid off $plan ($amount)';
+  }
+
+  @override
+  String paylaterPaidMultipleInstallments(
+    String amount,
+    int count,
+    String plan,
+  ) {
+    return 'Paid $count installments ($amount) for $plan';
+  }
+
+  @override
   String get walletAddWallet => 'Add wallet';
 
   @override

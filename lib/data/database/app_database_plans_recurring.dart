@@ -252,9 +252,11 @@ Future<DerivedReconcileResult> reconcileDerivedState() {
     required int installmentAmount,
     required int totalCount,
     required int categoryId,
+    DateTime? createdAt,
   }) {
     return transaction(() async {
       final now = DateTime.now();
+      final planDate = createdAt ?? now;
       final planSyncId = _newSyncId();
       final planId = await into(installmentPlans).insert(
         InstallmentPlansCompanion.insert(
@@ -263,6 +265,7 @@ Future<DerivedReconcileResult> reconcileDerivedState() {
           totalAmount: totalAmount,
           installmentAmount: installmentAmount,
           totalCount: totalCount,
+          createdAt: Value(planDate),
           syncId: Value(planSyncId),
           updatedAt: Value(now),
         ),
@@ -276,7 +279,7 @@ Future<DerivedReconcileResult> reconcileDerivedState() {
           kind: 'expense',
           amount: totalAmount,
           note: Value(name),
-          date: now,
+          date: planDate,
           planId: Value(planId),
           syncId: Value(txSyncId),
           updatedAt: Value(now),

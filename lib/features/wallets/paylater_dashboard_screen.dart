@@ -14,6 +14,7 @@ import '../../core/widgets/app_page_route.dart';
 import '../../core/widgets/empty_state.dart';
 import '../../core/widgets/form_sheet.dart';
 import '../../core/widgets/glass_card.dart';
+import '../../core/widgets/sliding_segmented.dart';
 import '../../data/database/app_database.dart';
 import '../../state/providers.dart';
 import '../categories/category_picker_section.dart';
@@ -25,11 +26,10 @@ import 'wallet_detail_screen.dart';
 /// comes due next, installment plans, this month's paylater spending,
 /// and the freeze toggle.
 ///
-/// Interest and fee totals are deliberately absent: the data model
-/// records no interest rows, so no such number is shown rather than
-/// inventing one. The tenor calculator in the add-transaction sheet is
-/// the only place interest appears, and only as a quote from the
-/// wallet's own rate.
+/// Interest and fees on rated plans are split out at payment time as
+/// linked `'Paylater fee'` expense rows on the payer wallet (via
+/// `transferId`), keeping the paylater wallet balance equal to principal
+/// alone so full payoff settles cleanly to zero instead of overpaying.
 class PaylaterDashboardScreen extends ConsumerStatefulWidget {
   const PaylaterDashboardScreen({super.key});
 
@@ -47,6 +47,9 @@ class PaylaterDashboardScreen extends ConsumerStatefulWidget {
 
 class _PaylaterDashboardScreenState
     extends ConsumerState<PaylaterDashboardScreen> {
+  String _planTab = 'active';
+  int? _selectedProviderWalletId;
+
   void _snack(String message) {
     ScaffoldMessenger.of(
       context,
@@ -75,14 +78,20 @@ class _PaylaterDashboardScreenState
           }
           final outstanding = totalPaylaterOutstanding(wallets);
           final ratio = paylaterLimitUsedRatio(wallets);
-          final next = nextPaylaterDue(wallets, now);
-          final dueCycle = dueThisCycle(wallets, now);
           final monthStart = DateTime(now.year, now.month, 1);
           final monthEnd = DateTime(now.year, now.month + 1, 0, 23, 59, 59);
           return StreamBuilder<List<InstallmentPlan>>(
             stream: db.watchInstallmentPlans(),
             builder: (context, planSnap) {
               final plans = planSnap.data ?? const <InstallmentPlan>[];
+              final next = nextPaylaterDue(wallets, now, plans: plans);
+              final dueCycle = dueThisCycle(wallets, now, plans: plans);
+              final walletsById = {for (final w in paylater) w.id: w};
+              final forecast = buildUpcomingBillsForecast(
+                plans,
+                walletsById,
+                now,
+              );
               return StreamBuilder<List<TransactionWithDetails>>(
                 stream: db.watchTransactionsInRange(monthStart, monthEnd),
                 builder: (context, txSnap) {
@@ -115,18 +124,23 @@ class _PaylaterDashboardScreenState
                           next.dueDate,
                           wallets,
                           plans,
+                          now,
                           hidden,
                         ),
+                        const SizedBox(height: 12),
+                      ],
+                      if (forecast.isNotEmpty) ...[
+                        _upcomingBillsSection(forecast, hidden),
                         const SizedBox(height: 12),
                       ],
                       _SectionLabel(l10n.paylaterProviders),
                       const SizedBox(height: 8),
                       for (final w in paylater) ...[
-                        _providerCard(w, hidden),
+                        _providerCard(w, plans, now, hidden),
                         const SizedBox(height: 8),
                       ],
                       const SizedBox(height: 12),
-                      _plansSection(plans, paylater, wallets, hidden),
+                      _plansSection(plans, paylater, wallets, now, hidden),
                       const SizedBox(height: 12),
                       _costsCard(monthSpending, monthRepayments, hidden),
                       const SizedBox(height: 12),
@@ -138,6 +152,60 @@ class _PaylaterDashboardScreenState
             },
           );
         },
+      ),
+    );
+  }
+
+  Widget? _dueBadge(DueUrgency? urgency) {
+    if (urgency == null || urgency == DueUrgency.upcoming) return null;
+    final l10n = AppLocalizations.of(context)!;
+    final (Color color, IconData icon, String label, double bgAlpha) =
+        switch (urgency) {
+      DueUrgency.overdue => (
+        context.expense,
+        Icons.error_outline_rounded,
+        l10n.paylaterOverdue,
+        0.14,
+      ),
+      DueUrgency.dueToday => (
+        context.warning,
+        Icons.schedule_rounded,
+        l10n.paylaterDueToday,
+        0.16,
+      ),
+      DueUrgency.dueSoon => (
+        context.warning,
+        Icons.schedule_rounded,
+        l10n.paylaterDueSoon,
+        0.16,
+      ),
+      DueUrgency.upcoming => (
+        context.textMuted,
+        Icons.schedule_rounded,
+        '',
+        0.0,
+      ),
+    };
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: bgAlpha),
+        borderRadius: BorderRadius.circular(100),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 12, color: color),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              color: color,
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -205,6 +273,7 @@ class _PaylaterDashboardScreenState
     DateTime dueDate,
     List<Wallet> wallets,
     List<InstallmentPlan> plans,
+    DateTime now,
     bool hidden,
   ) {
     final l10n = AppLocalizations.of(context)!;
@@ -214,15 +283,23 @@ class _PaylaterDashboardScreenState
     final group = dueInstallmentGroup(plans, wallet);
     final amount = group?.amount ?? paylaterOutstanding(wallet);
     final shownDue = group?.dueDate ?? dueDate;
+    final badge = _dueBadge(classifyDueDate(shownDue, now));
     String m(int v) => hidden ? maskMoneyText(formatMoney(v)) : formatMoney(v);
     return GlassCard(
       glowColor: context.accent,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            l10n.paylaterNextDue,
-            style: TextStyle(color: context.textMuted, fontSize: 13),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  l10n.paylaterNextDue,
+                  style: TextStyle(color: context.textMuted, fontSize: 13),
+                ),
+              ),
+              ?badge,
+            ],
           ),
           const SizedBox(height: 4),
           Text(
@@ -254,6 +331,75 @@ class _PaylaterDashboardScreenState
           ),
         ],
       ),
+    );
+  }
+
+  Widget _upcomingBillsSection(List<UpcomingBillBucket> buckets, bool hidden) {
+    final l10n = AppLocalizations.of(context)!;
+    String m(int v) => hidden ? maskMoneyText(formatMoney(v)) : formatMoney(v);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _SectionLabel(l10n.paylaterUpcomingBills),
+        const SizedBox(height: 8),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (var i = 0; i < buckets.length; i++) ...[
+                if (i > 0) const SizedBox(width: 8),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minWidth: 132),
+                  child: GlassCard(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                    borderRadius: 16,
+                    glowColor: buckets[i].isOverdue ? context.expense : null,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          buckets[i].isOverdue
+                              ? l10n.paylaterOverdue
+                              : formatMonthYear(buckets[i].month),
+                          style: TextStyle(
+                            color: buckets[i].isOverdue
+                                ? context.expense
+                                : context.textMuted,
+                            fontSize: 12,
+                            fontWeight: buckets[i].isOverdue
+                                ? FontWeight.w700
+                                : FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          m(buckets[i].amount),
+                          style: TextStyle(
+                            color: context.textPrimary,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          l10n.paylaterBillCount(buckets[i].installmentCount),
+                          style: TextStyle(
+                            color: context.textMuted,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
     );
   }
 
@@ -305,7 +451,7 @@ class _PaylaterDashboardScreenState
     );
     if (!mounted) return;
     if (group != null && group.plans.length == 1) {
-      await _payInstallment(group.plans.single, wallet, allWallets);
+      await _payInstallments(group.plans.single, wallet, allWallets, count: 1);
       await _refreshDueReminder(wallet.id);
       return;
     }
@@ -316,11 +462,18 @@ class _PaylaterDashboardScreenState
       // One transaction for the whole group: every installment due
       // that day is paid and advanced together, or none of them are.
       await db.transaction(() async {
+        int? feeCat;
         for (final p in group.plans) {
+          final split = installmentPaymentSplit(p, p.paidCount);
+          if (split.principal + split.fee <= 0) continue;
+          if (split.fee > 0) feeCat ??= await db.paylaterFeeCategoryId;
           await db.addTransfer(
             fromWalletId: payer.id,
             toWalletId: wallet.id,
-            amount: installmentDueAmount(p),
+            amount: split.principal,
+            fee: split.fee,
+            feeCategory: split.fee > 0 ? feeCat : null,
+            feeNote: 'Installment fee: ${p.name}',
             note: 'Installment payment: ${p.name}',
             planId: p.id,
           );
@@ -353,58 +506,215 @@ class _PaylaterDashboardScreenState
   Future<void> _refreshDueReminder(int walletId) =>
       syncPaylaterReminder(ref.read(databaseProvider), walletId);
 
-  /// Pays one installment of [p] as a real transfer — same pattern as
-  /// [_payDue]: pick a payer wallet, record the transfer, then advance
-  /// the plan counter. The amount is capped by the plan's own remaining
-  /// only, never by the wallet balance, so a plan whose purchase was
-  /// never recorded as an expense can still be paid off. Previously
-  /// this button only bumped the counter and created no transaction,
-  /// so the payment appeared nowhere else in the app.
-  Future<void> _payInstallment(
+  Future<void> _onTapPayPlan(
     InstallmentPlan p,
     Wallet? planWallet,
     List<Wallet> allWallets,
+    bool hidden,
   ) async {
+    final remainingCount = p.totalCount - p.paidCount;
+    if (remainingCount <= 0) return;
+    if (remainingCount == 1) {
+      await _payInstallments(p, planWallet, allWallets, count: 1);
+      return;
+    }
+    final picked = await _pickInstallmentPaymentCount(p, hidden);
+    if (picked == null || !mounted) return;
+    await _payInstallments(p, planWallet, allWallets, count: picked);
+  }
+
+  Future<int?> _pickInstallmentPaymentCount(
+    InstallmentPlan p,
+    bool hidden,
+  ) {
+    final remainingCount = p.totalCount - p.paidCount;
+    var customCount = remainingCount >= 3 ? 2 : remainingCount;
+    String m(int v) => hidden ? maskMoneyText(formatMoney(v)) : formatMoney(v);
+    return showModalBottomSheet<int>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final l10n = AppLocalizations.of(ctx)!;
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    l10n.paylaterPaySheetTitle(p.name),
+                    style: TextStyle(
+                      color: ctx.textPrimary,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    l10n.paylaterRemainingLeft(m(planRemaining(p))),
+                    style: TextStyle(color: ctx.textMuted, fontSize: 13),
+                  ),
+                  const SizedBox(height: 12),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.looks_one_outlined),
+                    title: Text(l10n.paylaterPayOneInstallment),
+                    trailing: Text(
+                      m(installmentDueAmount(p)),
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    onTap: () => Navigator.of(ctx).pop(1),
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.done_all_rounded),
+                    title: Text(l10n.paylaterPayOffRemaining(remainingCount)),
+                    trailing: Text(
+                      m(planRemaining(p)),
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    onTap: () => Navigator.of(ctx).pop(remainingCount),
+                  ),
+                  if (remainingCount >= 3) ...[
+                    const Divider(height: 20),
+                    Text(
+                      l10n.paylaterPayCustomCountLabel,
+                      style: TextStyle(
+                        color: ctx.textMuted,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        IconButton(
+                          onPressed: customCount > 1
+                              ? () => setSheetState(() => customCount--)
+                              : null,
+                          icon: const Icon(Icons.remove_circle_outline),
+                        ),
+                        Expanded(
+                          child: Center(
+                            child: Text(
+                              '$customCount / $remainingCount',
+                              style: TextStyle(
+                                color: ctx.textPrimary,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          onPressed: customCount < remainingCount
+                              ? () => setSheetState(() => customCount++)
+                              : null,
+                          icon: const Icon(Icons.add_circle_outline),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    FilledButton(
+                      onPressed: () => Navigator.of(ctx).pop(customCount),
+                      child: Text(
+                        l10n.paylaterPayCountAction(
+                          customCount,
+                          m(multiInstallmentAmount(p, customCount)),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  /// Pays [count] installments of [p] as real transfers — same pattern as
+  /// [_payDue]: pick a payer wallet, record one linked transfer + advance per
+  /// installment so derived reconciliation stays exact.
+  Future<void> _payInstallments(
+    InstallmentPlan p,
+    Wallet? planWallet,
+    List<Wallet> allWallets, {
+    int count = 1,
+  }) async {
     final l10n = AppLocalizations.of(context)!;
     if (planWallet == null) {
       _snack(l10n.paylaterWalletNotFound);
       return;
     }
     final db = ref.read(databaseProvider);
-    final amount = installmentDueAmount(p);
-    if (amount <= 0) return;
+    final remainingCount = p.totalCount - p.paidCount;
+    final steps = count.clamp(0, remainingCount < 0 ? 0 : remainingCount);
+    if (steps <= 0) return;
+    final totalToPay = multiInstallmentAmount(p, steps);
+    if (totalToPay <= 0) return;
     final payer = await _pickPayer(allWallets);
     if (payer == null || !mounted) return;
     Haptics.medium();
     // One transaction: the money moves and the counter advances
-    // together or not at all — a crash between the two used to move
-    // money without advancing the plan.
+    // together or not at all — one transfer per paid installment keeps
+    // reconcileDerivedState() and paidCount aligned.
     await db.transaction(() async {
-      await db.addTransfer(
-        fromWalletId: payer.id,
-        toWalletId: planWallet.id,
-        amount: amount,
-        note: 'Installment payment: ${p.name}',
-        planId: p.id,
-      );
-      await db.markInstallmentPaid(p.id);
+      int? feeCat;
+      for (var i = 0; i < steps; i++) {
+        final split = installmentPaymentSplit(p, p.paidCount + i);
+        if (split.principal + split.fee <= 0) continue;
+        if (split.fee > 0) feeCat ??= await db.paylaterFeeCategoryId;
+        await db.addTransfer(
+          fromWalletId: payer.id,
+          toWalletId: planWallet.id,
+          amount: split.principal,
+          fee: split.fee,
+          feeCategory: split.fee > 0 ? feeCat : null,
+          feeNote: 'Installment fee: ${p.name}',
+          note: 'Installment payment: ${p.name}',
+          planId: p.id,
+        );
+        await db.markInstallmentPaid(p.id);
+      }
     });
     await _refreshDueReminder(planWallet.id);
     if (!mounted) return;
-    _snack(l10n.paylaterPaidInstallment(formatMoney(amount), p.name));
+    if (steps == 1) {
+      _snack(l10n.paylaterPaidInstallment(formatMoney(totalToPay), p.name));
+    } else if (steps == remainingCount) {
+      _snack(l10n.paylaterPaidOffPlan(formatMoney(totalToPay), p.name));
+    } else {
+      _snack(
+        l10n.paylaterPaidMultipleInstallments(
+          formatMoney(totalToPay),
+          steps,
+          p.name,
+        ),
+      );
+    }
   }
 
-  Widget _providerCard(Wallet w, bool hidden) {
+  Widget _providerCard(
+    Wallet w,
+    List<InstallmentPlan> plans,
+    DateTime now,
+    bool hidden,
+  ) {
     final l10n = AppLocalizations.of(context)!;
     String m(int v) => hidden ? maskMoneyText(formatMoney(v)) : formatMoney(v);
     final outstanding = paylaterOutstanding(w);
     final ratio = w.creditLimit != null && w.creditLimit! > 0
         ? (outstanding / w.creditLimit!).clamp(0.0, 1.0)
         : null;
-    // The same cycle-aware due date the Next-due card and the
-    // reminders use — the legacy due-day-only math disagreed with
-    // them for wallets with a statement day.
-    final due = walletNextDueDate(w, DateTime.now());
+    final group = dueInstallmentGroup(plans, w);
+    final due = group?.dueDate ?? walletNextDueDate(w, now);
+    final nextAmount = group?.amount;
+    final hasDue = group != null || outstanding > 0;
+    final badge =
+        (!hasDue || due == null) ? null : _dueBadge(classifyDueDate(due, now));
     return GlassCard(
       onTap: () {
         Haptics.select();
@@ -452,11 +762,26 @@ class _PaylaterDashboardScreenState
               style: TextStyle(color: context.textMuted, fontSize: 12),
             ),
           const SizedBox(height: 4),
-          Text(
-            due == null
-                ? l10n.paylaterNoDueDate
-                : l10n.paylaterDueDate(formatDate(due)),
-            style: TextStyle(color: context.textMuted, fontSize: 12),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  due == null
+                      ? l10n.paylaterNoDueDate
+                      : nextAmount != null && nextAmount > 0
+                      ? l10n.paylaterProviderNextBill(
+                          formatDate(due),
+                          m(nextAmount),
+                        )
+                      : l10n.paylaterDueDate(formatDate(due)),
+                  style: TextStyle(color: context.textMuted, fontSize: 12),
+                ),
+              ),
+              if (badge != null) ...[
+                const SizedBox(width: 8),
+                badge,
+              ],
+            ],
           ),
         ],
       ),
@@ -467,9 +792,28 @@ class _PaylaterDashboardScreenState
     List<InstallmentPlan> plans,
     List<Wallet> paylater,
     List<Wallet> allWallets,
+    DateTime now,
     bool hidden,
   ) {
     final l10n = AppLocalizations.of(context)!;
+    final walletsById = {for (final w in paylater) w.id: w};
+    final selectedWalletId =
+        paylater.length >= 2 &&
+            _selectedProviderWalletId != null &&
+            walletsById.containsKey(_selectedProviderWalletId)
+        ? _selectedProviderWalletId
+        : null;
+    final filteredPlans = selectedWalletId == null
+        ? plans
+        : plans.where((p) => p.walletId == selectedWalletId).toList();
+    final activePlans = sortActivePlans(
+      filteredPlans.where((p) => !isPlanComplete(p)).toList(),
+      walletsById,
+    );
+    final completedPlans = sortCompletedPlans(
+      filteredPlans.where(isPlanComplete).toList(),
+    );
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -489,33 +833,129 @@ class _PaylaterDashboardScreenState
             l10n.paylaterNoPlans,
             style: TextStyle(color: context.textMuted, fontSize: 13),
           )
-        else
-          for (final p in plans) ...[
-            _planCard(p, paylater, allWallets, hidden),
-            const SizedBox(height: 8),
+        else ...[
+          SlidingSegmented<String>(
+            values: const ['active', 'completed'],
+            labels: [
+              l10n.paylaterTabActive(activePlans.length),
+              l10n.paylaterTabCompleted(completedPlans.length),
+            ],
+            selected: _planTab,
+            onChanged: (v) {
+              Haptics.select();
+              setState(() => _planTab = v);
+            },
+          ),
+          if (paylater.length >= 2) ...[
+            const SizedBox(height: 10),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  _providerFilterChip(
+                    null,
+                    l10n.commonAll,
+                    selectedWalletId == null,
+                  ),
+                  for (final w in paylater)
+                    _providerFilterChip(
+                      w.id,
+                      w.name,
+                      selectedWalletId == w.id,
+                    ),
+                ],
+              ),
+            ),
           ],
+          const SizedBox(height: 10),
+          if (_planTab == 'active')
+            if (activePlans.isEmpty)
+              _plansEmptyBanner(
+                icon: completedPlans.isNotEmpty
+                    ? Icons.check_circle_outline
+                    : Icons.receipt_long_outlined,
+                message: completedPlans.isNotEmpty
+                    ? l10n.paylaterAllPaidOff
+                    : l10n.paylaterNoActivePlans,
+              )
+            else
+              for (final p in activePlans) ...[
+                _planCard(p, walletsById[p.walletId], allWallets, now, hidden),
+                const SizedBox(height: 8),
+              ]
+          else if (completedPlans.isEmpty)
+            _plansEmptyBanner(
+              icon: Icons.history_rounded,
+              message: l10n.paylaterNoCompletedPlans,
+            )
+          else
+            for (final p in completedPlans) ...[
+              _completedPlanCard(p, walletsById[p.walletId], hidden),
+              const SizedBox(height: 8),
+            ],
+        ],
       ],
+    );
+  }
+
+  Widget _providerFilterChip(int? walletId, String label, bool selected) {
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: ChoiceChip(
+        label: Text(label),
+        selected: selected,
+        selectedColor: context.accent,
+        labelStyle: TextStyle(
+          color: selected
+              ? onAccent(context.accent)
+              : Theme.of(context).colorScheme.onSurface,
+          fontWeight: FontWeight.w600,
+        ),
+        onSelected: (_) {
+          Haptics.select();
+          setState(() => _selectedProviderWalletId = walletId);
+        },
+      ),
+    );
+  }
+
+  Widget _plansEmptyBanner({
+    required IconData icon,
+    required String message,
+  }) {
+    return GlassCard(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+      child: Row(
+        children: [
+          Icon(icon, size: 20, color: context.textMuted),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              message,
+              style: TextStyle(color: context.textMuted, fontSize: 13),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
   Widget _planCard(
     InstallmentPlan p,
-    List<Wallet> paylater,
+    Wallet? wallet,
     List<Wallet> allWallets,
+    DateTime now,
     bool hidden,
   ) {
     final l10n = AppLocalizations.of(context)!;
     String m(int v) => hidden ? maskMoneyText(formatMoney(v)) : formatMoney(v);
-    Wallet? wallet;
-    for (final w in paylater) {
-      if (w.id == p.walletId) wallet = w;
-    }
-    final complete = p.paidCount >= p.totalCount;
+    final complete = isPlanComplete(p);
     final due = nextInstallmentDueDate(
       p,
       wallet?.dueDay,
       walletStatementDay: wallet?.statementDay,
     );
+    final badge = due == null ? null : _dueBadge(classifyDueDate(due, now));
     // Tapping the card opens the plan's history: its purchase plus
     // every installment payment. The buttons inside still win their
     // own taps.
@@ -544,11 +984,26 @@ class _PaylaterDashboardScreenState
                 ),
               ],
             ),
-            if (wallet != null)
-              Text(
-                wallet.name,
-                style: TextStyle(color: context.textMuted, fontSize: 12),
+            if (wallet != null || badge != null) ...[
+              const SizedBox(height: 2),
+              Row(
+                children: [
+                  if (wallet != null)
+                    Expanded(
+                      child: Text(
+                        wallet.name,
+                        style: TextStyle(
+                          color: context.textMuted,
+                          fontSize: 12,
+                        ),
+                      ),
+                    )
+                  else
+                    const Spacer(),
+                  ?badge,
+                ],
               ),
+            ],
             const SizedBox(height: 8),
             _LimitBar(ratio: planProgress(p)),
             const SizedBox(height: 4),
@@ -573,7 +1028,8 @@ class _PaylaterDashboardScreenState
                 ),
                 if (!complete)
                   TextButton(
-                    onPressed: () => _payInstallment(p, wallet, allWallets),
+                    onPressed: () =>
+                        _onTapPayPlan(p, wallet, allWallets, hidden),
                     child: Text(l10n.paylaterPayInstallment),
                   )
                 else
@@ -599,6 +1055,119 @@ class _PaylaterDashboardScreenState
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _completedPlanCard(
+    InstallmentPlan p,
+    Wallet? wallet,
+    bool hidden,
+  ) {
+    final l10n = AppLocalizations.of(context)!;
+    String m(int v) => hidden ? maskMoneyText(formatMoney(v)) : formatMoney(v);
+    final totalPaid = m(planObligation(p));
+    return GlassCard(
+      padding: const EdgeInsets.fromLTRB(16, 14, 12, 12),
+      onTap: () => _showPlanHistory(p),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  p.name,
+                  style: TextStyle(
+                    color: context.textPrimary,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 3,
+                ),
+                decoration: BoxDecoration(
+                  color: context.income.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(100),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.check_circle_rounded,
+                      size: 13,
+                      color: context.income,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      l10n.paylaterComplete,
+                      style: TextStyle(
+                        color: context.income,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (wallet != null) ...[
+                      Text(
+                        wallet.name,
+                        style: TextStyle(
+                          color: context.textMuted,
+                          fontSize: 12,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                    ],
+                    Text(
+                      l10n.paylaterCompletedSummary(totalPaid, p.totalCount),
+                      style: TextStyle(
+                        color: context.textPrimary.withValues(alpha: 0.85),
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                tooltip: l10n.paylaterEditPlan,
+                visualDensity: VisualDensity.compact,
+                icon: Icon(
+                  Icons.edit_outlined,
+                  size: 19,
+                  color: context.textMuted,
+                ),
+                onPressed: () => _editPlanSheet(p, wallet),
+              ),
+              IconButton(
+                tooltip: l10n.paylaterDeletePlan,
+                visualDensity: VisualDensity.compact,
+                icon: Icon(
+                  Icons.delete_outline,
+                  size: 19,
+                  color: context.textMuted,
+                ),
+                onPressed: () => _confirmDeletePlan(p),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -691,6 +1260,45 @@ class _PaylaterDashboardScreenState
     }
   }
 
+  String _installmentQuoteLine({
+    required AppLocalizations l10n,
+    required int total,
+    required int tenor,
+    required double? monthlyRatePercent,
+    required bool zeroInterestPromo,
+    required bool customMonthly,
+    required String monthlyText,
+  }) {
+    if (customMonthly) {
+      final monthly = parseAmountInput(monthlyText);
+      if (monthly <= 0) return l10n.paylaterEnterMonthly;
+      if (total > 0 && tenor >= 1 && monthly * tenor > total + (tenor ~/ 2)) {
+        final totalPayable = monthly * tenor;
+        return l10n.txInstallmentQuote(
+          formatMoney(totalPayable - total),
+          formatMoney(monthly),
+          formatMoney(totalPayable),
+        );
+      }
+      return l10n.txInstallmentNoRate(formatMoney(monthly));
+    }
+    if (total <= 0) return l10n.txEnterAmountBreakdown;
+    if (tenor < 1) return l10n.paylaterEnterCount;
+    final quote = calcTenor(
+      principal: total,
+      tenor: tenor,
+      monthlyRatePercent: zeroInterestPromo ? null : monthlyRatePercent,
+    );
+    return quote.totalInterest == null
+        ? l10n.txInstallmentNoRate(formatMoney(quote.monthlyAmount))
+        // gen-l10n orders params alphabetically: interest, monthly, total.
+        : l10n.txInstallmentQuote(
+            formatMoney(quote.totalInterest!),
+            formatMoney(quote.monthlyAmount),
+            formatMoney(quote.totalPayable),
+          );
+  }
+
   /// Edits a plan's terms: name, total, tenor and start date. The
   /// total writes through to the linked purchase (and the wallet
   /// balance with it) via the DB's editInstallmentPlan; without a
@@ -718,6 +1326,29 @@ class _PaylaterDashboardScreenState
     var customTenor = !isPreset;
     final customCtrl = TextEditingController(
       text: isPreset ? '' : '${p.totalCount}',
+    );
+    final hasWalletRate =
+        wallet?.interestRateMonthly != null && wallet!.interestRateMonthly! > 0;
+    final ratedMonthly = calcTenor(
+      principal: p.totalAmount,
+      tenor: p.totalCount,
+      monthlyRatePercent: wallet?.interestRateMonthly,
+    ).monthlyAmount;
+    final zeroMonthly = calcTenor(
+      principal: p.totalAmount,
+      tenor: p.totalCount,
+      monthlyRatePercent: null,
+    ).monthlyAmount;
+    final initialZeroPromo =
+        hasWalletRate &&
+        p.installmentAmount == zeroMonthly &&
+        zeroMonthly != ratedMonthly;
+    final initialCustomMonthly =
+        !initialZeroPromo && p.installmentAmount != ratedMonthly;
+    var zeroInterestPromo = initialZeroPromo;
+    var customMonthly = initialCustomMonthly;
+    final monthlyCtrl = TextEditingController(
+      text: initialCustomMonthly ? formatAmountInput(p.installmentAmount) : '',
     );
     var selectedDate = DateTime(
       p.createdAt.year,
@@ -753,6 +1384,13 @@ class _PaylaterDashboardScreenState
             }
             if (effectiveTenor < paidCountEff) {
               _snack(l10n.paylaterCountBelowPaid(paidCountEff));
+              return;
+            }
+            final parsedMonthly = customMonthly
+                ? parseAmountInput(monthlyCtrl.text)
+                : 0;
+            if (customMonthly && parsedMonthly <= 0) {
+              _snack(l10n.paylaterEnterMonthly);
               return;
             }
             // Money already repaid under the old terms floors a
@@ -798,17 +1436,26 @@ class _PaylaterDashboardScreenState
             }
             final termsChanged =
                 total != p.totalAmount || effectiveTenor != p.totalCount;
+            final pricingChanged =
+                termsChanged ||
+                zeroInterestPromo != initialZeroPromo ||
+                initialCustomMonthly;
+            final nextInstallmentAmount = customMonthly
+                ? parsedMonthly
+                : pricingChanged
+                ? calcTenor(
+                    principal: total,
+                    tenor: effectiveTenor,
+                    monthlyRatePercent: zeroInterestPromo
+                        ? null
+                        : wallet?.interestRateMonthly,
+                  ).monthlyAmount
+                : p.installmentAmount;
             await db.editInstallmentPlan(
               planId: p.id,
               name: name,
               totalAmount: total,
-              installmentAmount: termsChanged
-                  ? calcTenor(
-                      principal: total,
-                      tenor: effectiveTenor,
-                      monthlyRatePercent: wallet?.interestRateMonthly,
-                    ).monthlyAmount
-                  : p.installmentAmount,
+              installmentAmount: nextInstallmentAmount,
               totalCount: effectiveTenor,
               createdAt: DateTime(
                 selectedDate.year,
@@ -932,40 +1579,100 @@ class _PaylaterDashboardScreenState
             ],
             const SizedBox(height: 8),
             AnimatedBuilder(
-              animation: Listenable.merge([totalCtrl, customCtrl]),
+              animation: Listenable.merge([totalCtrl, customCtrl, monthlyCtrl]),
               builder: (context, _) {
                 final l10n = AppLocalizations.of(context)!;
                 final total = parseAmountInput(totalCtrl.text);
                 final effTenor = customTenor
                     ? (int.tryParse(customCtrl.text.trim()) ?? 0)
                     : tenor;
-                final quote = total > 0 && effTenor >= 1
-                    ? calcTenor(
-                        principal: total,
-                        tenor: effTenor,
-                        monthlyRatePercent: wallet?.interestRateMonthly,
-                      )
-                    : null;
                 return Text(
-                  quote == null
-                      ? (total <= 0
-                            ? l10n.txEnterAmountBreakdown
-                            : l10n.paylaterEnterCount)
-                      : quote.totalInterest == null
-                      ? l10n.txInstallmentNoRate(
-                          formatMoney(quote.monthlyAmount),
-                        )
-                      // gen-l10n orders params alphabetically:
-                      // interest, monthly, total.
-                      : l10n.txInstallmentQuote(
-                          formatMoney(quote.totalInterest!),
-                          formatMoney(quote.monthlyAmount),
-                          formatMoney(quote.totalPayable),
-                        ),
+                  _installmentQuoteLine(
+                    l10n: l10n,
+                    total: total,
+                    tenor: effTenor,
+                    monthlyRatePercent: wallet?.interestRateMonthly,
+                    zeroInterestPromo: zeroInterestPromo,
+                    customMonthly: customMonthly,
+                    monthlyText: monthlyCtrl.text,
+                  ),
                   style: TextStyle(color: context.textMuted, fontSize: 13),
                 );
               },
             ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              children: [
+                if (hasWalletRate)
+                  ChoiceChip(
+                    label: Text(
+                      AppLocalizations.of(context)!.paylaterZeroPromoChip,
+                    ),
+                    selected: zeroInterestPromo,
+                    selectedColor: context.accent,
+                    showCheckmark: false,
+                    labelStyle: TextStyle(
+                      color: zeroInterestPromo
+                          ? onAccent(context.accent)
+                          : Theme.of(context).colorScheme.onSurface,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    onSelected: (_) => setSheetState(() {
+                      zeroInterestPromo = !zeroInterestPromo;
+                      if (zeroInterestPromo) customMonthly = false;
+                    }),
+                  ),
+                ChoiceChip(
+                  label: Text(
+                    AppLocalizations.of(context)!.paylaterCustomMonthlyChip,
+                  ),
+                  selected: customMonthly,
+                  selectedColor: context.accent,
+                  showCheckmark: false,
+                  labelStyle: TextStyle(
+                    color: customMonthly
+                        ? onAccent(context.accent)
+                        : Theme.of(context).colorScheme.onSurface,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  onSelected: (_) => setSheetState(() {
+                    customMonthly = !customMonthly;
+                    if (customMonthly) {
+                      zeroInterestPromo = false;
+                      if (monthlyCtrl.text.trim().isEmpty) {
+                        final curTotal = parseAmountInput(totalCtrl.text);
+                        final curTenor = customTenor
+                            ? (int.tryParse(customCtrl.text.trim()) ?? 0)
+                            : tenor;
+                        if (curTotal > 0 && curTenor >= 1) {
+                          final curMonthly = calcTenor(
+                            principal: curTotal,
+                            tenor: curTenor,
+                            monthlyRatePercent: wallet?.interestRateMonthly,
+                          ).monthlyAmount;
+                          monthlyCtrl.text = formatAmountInput(curMonthly);
+                        }
+                      }
+                    }
+                  }),
+                ),
+              ],
+            ),
+            if (customMonthly) ...[
+              const SizedBox(height: 12),
+              TextField(
+                controller: monthlyCtrl,
+                keyboardType: TextInputType.number,
+                inputFormatters: [ThousandsSeparatorInputFormatter()],
+                decoration: InputDecoration(
+                  labelText: AppLocalizations.of(
+                    context,
+                  )!.paylaterCustomMonthlyLabel,
+                  prefixText: currencyFieldPrefix,
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
             Text(
               AppLocalizations.of(
@@ -1019,209 +1726,338 @@ class _PaylaterDashboardScreenState
     var tenor = 1;
     var customTenor = false;
     final customCtrl = TextEditingController();
+    var zeroInterestPromo = false;
+    var customMonthly = false;
+    final monthlyCtrl = TextEditingController();
+    var selectedDate = DateTime.now();
     var selectedWalletId = paylater.first.id;
     int? selectedCategoryId;
     final saved = await showSnackSheet<bool>(
       context,
       (context) => StatefulBuilder(
-        builder: (context, setSheetState) => FormSheet(
-          title: AppLocalizations.of(context)!.paylaterAddPlanTitle,
-          actionLabel: AppLocalizations.of(context)!.paylaterAddPlan,
-          onAction: () async {
-            final name = nameCtrl.text.trim();
-            if (name.isEmpty) {
-              _snack(AppLocalizations.of(context)!.paylaterEnterPlanName);
-              return;
-            }
-            final total = parseAmountInput(totalCtrl.text);
-            if (total <= 0) {
-              _snack(AppLocalizations.of(context)!.paylaterEnterTotal);
-              return;
-            }
-            final effectiveTenor = customTenor
-                ? (int.tryParse(customCtrl.text.trim()) ?? 0)
-                : tenor;
-            if (effectiveTenor < 1) {
-              _snack(AppLocalizations.of(context)!.paylaterEnterCount);
-              return;
-            }
-            if (selectedCategoryId == null) {
-              _snack(AppLocalizations.of(context)!.paylaterPickCategory);
-              return;
-            }
-            // A plan's purchase is a new paylater expense, so the freeze
-            // gate applies here too — otherwise plans would bypass it.
-            if (AppPrefs.paylaterFrozen) {
-              final unfreeze = await showDialog<bool>(
-                context: context,
-                builder: (context) => AlertDialog(
-                  title: Text(
-                    AppLocalizations.of(context)!.paylaterFrozenTitle,
-                  ),
-                  content: Text(
-                    AppLocalizations.of(context)!.paylaterFrozenMessage,
-                  ),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.of(context).pop(false),
-                      child: Text(AppLocalizations.of(context)!.commonCancel),
+        builder: (context, setSheetState) {
+          final selectedWallet = paylater.firstWhere(
+            (w) => w.id == selectedWalletId,
+          );
+          final hasWalletRate =
+              selectedWallet.interestRateMonthly != null &&
+              selectedWallet.interestRateMonthly! > 0;
+          return FormSheet(
+            title: AppLocalizations.of(context)!.paylaterAddPlanTitle,
+            actionLabel: AppLocalizations.of(context)!.paylaterAddPlan,
+            onAction: () async {
+              final l10n = AppLocalizations.of(context)!;
+              final name = nameCtrl.text.trim();
+              if (name.isEmpty) {
+                _snack(l10n.paylaterEnterPlanName);
+                return;
+              }
+              final total = parseAmountInput(totalCtrl.text);
+              if (total <= 0) {
+                _snack(l10n.paylaterEnterTotal);
+                return;
+              }
+              final effectiveTenor = customTenor
+                  ? (int.tryParse(customCtrl.text.trim()) ?? 0)
+                  : tenor;
+              if (effectiveTenor < 1) {
+                _snack(l10n.paylaterEnterCount);
+                return;
+              }
+              final parsedMonthly = customMonthly
+                  ? parseAmountInput(monthlyCtrl.text)
+                  : 0;
+              if (customMonthly && parsedMonthly <= 0) {
+                _snack(l10n.paylaterEnterMonthly);
+                return;
+              }
+              if (selectedCategoryId == null) {
+                _snack(l10n.paylaterPickCategory);
+                return;
+              }
+              // A plan's purchase is a new paylater expense, so the freeze
+              // gate applies here too — otherwise plans would bypass it.
+              if (AppPrefs.paylaterFrozen) {
+                final unfreeze = await showDialog<bool>(
+                  context: context,
+                  builder: (context) => AlertDialog(
+                    title: Text(
+                      AppLocalizations.of(context)!.paylaterFrozenTitle,
                     ),
-                    TextButton(
-                      onPressed: () => Navigator.of(context).pop(true),
-                      child: Text(
-                        AppLocalizations.of(context)!.paylaterUnfreeze,
+                    content: Text(
+                      AppLocalizations.of(context)!.paylaterFrozenMessage,
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.of(context).pop(false),
+                        child: Text(AppLocalizations.of(context)!.commonCancel),
                       ),
-                    ),
-                  ],
-                ),
-              );
-              if (unfreeze != true) return;
-              await AppPrefs.setPaylaterFrozen(false);
-            }
-            final planWallet = paylater.firstWhere(
-              (w) => w.id == selectedWalletId,
-            );
-            await ref
-                .read(databaseProvider)
-                .addPlanWithPurchase(
-                  walletId: selectedWalletId,
-                  name: name,
-                  totalAmount: total,
-                  installmentAmount: calcTenor(
-                    principal: total,
-                    tenor: effectiveTenor,
-                    monthlyRatePercent: planWallet.interestRateMonthly,
-                  ).monthlyAmount,
-                  totalCount: effectiveTenor,
-                  categoryId: selectedCategoryId!,
+                      TextButton(
+                        onPressed: () => Navigator.of(context).pop(true),
+                        child: Text(
+                          AppLocalizations.of(context)!.paylaterUnfreeze,
+                        ),
+                      ),
+                    ],
+                  ),
                 );
-            await _refreshDueReminder(selectedWalletId);
-            if (context.mounted) Navigator.of(context).pop(true);
-          },
-          children: [
-            TextField(
-              controller: nameCtrl,
-              textCapitalization: TextCapitalization.words,
-              decoration: InputDecoration(
-                labelText: AppLocalizations.of(context)!.walletFormName,
+                if (unfreeze != true) return;
+                await AppPrefs.setPaylaterFrozen(false);
+              }
+              final planWallet = paylater.firstWhere(
+                (w) => w.id == selectedWalletId,
+              );
+              final installmentAmount = customMonthly
+                  ? parsedMonthly
+                  : calcTenor(
+                      principal: total,
+                      tenor: effectiveTenor,
+                      monthlyRatePercent: zeroInterestPromo
+                          ? null
+                          : planWallet.interestRateMonthly,
+                    ).monthlyAmount;
+              await ref
+                  .read(databaseProvider)
+                  .addPlanWithPurchase(
+                    walletId: selectedWalletId,
+                    name: name,
+                    totalAmount: total,
+                    installmentAmount: installmentAmount,
+                    totalCount: effectiveTenor,
+                    categoryId: selectedCategoryId!,
+                    createdAt: selectedDate,
+                  );
+              await _refreshDueReminder(selectedWalletId);
+              if (context.mounted) Navigator.of(context).pop(true);
+            },
+            children: [
+              TextField(
+                controller: nameCtrl,
+                textCapitalization: TextCapitalization.words,
+                decoration: InputDecoration(
+                  labelText: AppLocalizations.of(context)!.walletFormName,
+                ),
               ),
-            ),
-            const SizedBox(height: 16),
-            FormSectionLabel(
-              AppLocalizations.of(context)!.paylaterPaylaterWalletLabel,
-            ),
-            FormChoiceChips<Wallet>(
-              options: paylater,
-              selected: paylater.firstWhere((w) => w.id == selectedWalletId),
-              labelFor: (w) => w.name,
-              onSelected: (w) => setSheetState(() => selectedWalletId = w.id),
-            ),
-            const SizedBox(height: 16),
-            FormSectionLabel(
-              AppLocalizations.of(context)!.paylaterTotalAmountLabel,
-            ),
-            FormAmountEntry(controller: totalCtrl),
-            const SizedBox(height: 16),
-            FormSectionLabel(AppLocalizations.of(context)!.txPayInInstallments),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              children: [
-                for (final t in const [1, 3, 6, 12])
+              const SizedBox(height: 16),
+              FormSectionLabel(
+                AppLocalizations.of(context)!.paylaterPaylaterWalletLabel,
+              ),
+              FormChoiceChips<Wallet>(
+                options: paylater,
+                selected: selectedWallet,
+                labelFor: (w) => w.name,
+                onSelected: (w) => setSheetState(() {
+                  selectedWalletId = w.id;
+                  if (w.interestRateMonthly == null ||
+                      w.interestRateMonthly! <= 0) {
+                    zeroInterestPromo = false;
+                  }
+                }),
+              ),
+              const SizedBox(height: 16),
+              FormSectionLabel(
+                AppLocalizations.of(context)!.paylaterTotalAmountLabel,
+              ),
+              FormAmountEntry(controller: totalCtrl),
+              const SizedBox(height: 16),
+              FormSectionLabel(
+                AppLocalizations.of(context)!.txPayInInstallments,
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final t in const [1, 3, 6, 12])
+                    ChoiceChip(
+                      label: Text('${t}x'),
+                      selected: !customTenor && tenor == t,
+                      selectedColor: context.accent,
+                      showCheckmark: false,
+                      labelStyle: TextStyle(
+                        color: !customTenor && tenor == t
+                            ? onAccent(context.accent)
+                            : Theme.of(context).colorScheme.onSurface,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      onSelected: (_) => setSheetState(() {
+                        customTenor = false;
+                        tenor = t;
+                      }),
+                    ),
                   ChoiceChip(
-                    label: Text('${t}x'),
-                    selected: !customTenor && tenor == t,
+                    label: Text(
+                      AppLocalizations.of(context)!.paylaterCustomTenor,
+                    ),
+                    selected: customTenor,
                     selectedColor: context.accent,
                     showCheckmark: false,
                     labelStyle: TextStyle(
-                      color: !customTenor && tenor == t
+                      color: customTenor
+                          ? onAccent(context.accent)
+                          : Theme.of(context).colorScheme.onSurface,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    onSelected: (_) => setSheetState(() => customTenor = true),
+                  ),
+                ],
+              ),
+              if (customTenor) ...[
+                const SizedBox(height: 12),
+                TextField(
+                  controller: customCtrl,
+                  keyboardType: TextInputType.number,
+                  maxLength: 2,
+                  decoration: InputDecoration(
+                    labelText: AppLocalizations.of(
+                      context,
+                    )!.paylaterInstallmentCountLabel,
+                    counterText: '',
+                  ),
+                ),
+              ],
+              const SizedBox(height: 8),
+              AnimatedBuilder(
+                animation: Listenable.merge([
+                  totalCtrl,
+                  customCtrl,
+                  monthlyCtrl,
+                ]),
+                builder: (context, _) {
+                  final l10n = AppLocalizations.of(context)!;
+                  final total = parseAmountInput(totalCtrl.text);
+                  final wallet = paylater.firstWhere(
+                    (w) => w.id == selectedWalletId,
+                  );
+                  final effTenor = customTenor
+                      ? (int.tryParse(customCtrl.text.trim()) ?? 0)
+                      : tenor;
+                  return Text(
+                    _installmentQuoteLine(
+                      l10n: l10n,
+                      total: total,
+                      tenor: effTenor,
+                      monthlyRatePercent: wallet.interestRateMonthly,
+                      zeroInterestPromo: zeroInterestPromo,
+                      customMonthly: customMonthly,
+                      monthlyText: monthlyCtrl.text,
+                    ),
+                    style: TextStyle(color: context.textMuted, fontSize: 13),
+                  );
+                },
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                children: [
+                  if (hasWalletRate)
+                    ChoiceChip(
+                      label: Text(
+                        AppLocalizations.of(context)!.paylaterZeroPromoChip,
+                      ),
+                      selected: zeroInterestPromo,
+                      selectedColor: context.accent,
+                      showCheckmark: false,
+                      labelStyle: TextStyle(
+                        color: zeroInterestPromo
+                            ? onAccent(context.accent)
+                            : Theme.of(context).colorScheme.onSurface,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      onSelected: (_) => setSheetState(() {
+                        zeroInterestPromo = !zeroInterestPromo;
+                        if (zeroInterestPromo) customMonthly = false;
+                      }),
+                    ),
+                  ChoiceChip(
+                    label: Text(
+                      AppLocalizations.of(context)!.paylaterCustomMonthlyChip,
+                    ),
+                    selected: customMonthly,
+                    selectedColor: context.accent,
+                    showCheckmark: false,
+                    labelStyle: TextStyle(
+                      color: customMonthly
                           ? onAccent(context.accent)
                           : Theme.of(context).colorScheme.onSurface,
                       fontWeight: FontWeight.w600,
                     ),
                     onSelected: (_) => setSheetState(() {
-                      customTenor = false;
-                      tenor = t;
+                      customMonthly = !customMonthly;
+                      if (customMonthly) {
+                        zeroInterestPromo = false;
+                        if (monthlyCtrl.text.trim().isEmpty) {
+                          final curTotal = parseAmountInput(totalCtrl.text);
+                          final curTenor = customTenor
+                              ? (int.tryParse(customCtrl.text.trim()) ?? 0)
+                              : tenor;
+                          if (curTotal > 0 && curTenor >= 1) {
+                            final curMonthly = calcTenor(
+                              principal: curTotal,
+                              tenor: curTenor,
+                              monthlyRatePercent:
+                                  selectedWallet.interestRateMonthly,
+                            ).monthlyAmount;
+                            monthlyCtrl.text = formatAmountInput(curMonthly);
+                          }
+                        }
+                      }
                     }),
                   ),
-                ChoiceChip(
-                  label: Text(
-                    AppLocalizations.of(context)!.paylaterCustomTenor,
+                ],
+              ),
+              if (customMonthly) ...[
+                const SizedBox(height: 12),
+                TextField(
+                  controller: monthlyCtrl,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [ThousandsSeparatorInputFormatter()],
+                  decoration: InputDecoration(
+                    labelText: AppLocalizations.of(
+                      context,
+                    )!.paylaterCustomMonthlyLabel,
+                    prefixText: currencyFieldPrefix,
                   ),
-                  selected: customTenor,
-                  selectedColor: context.accent,
-                  showCheckmark: false,
-                  labelStyle: TextStyle(
-                    color: customTenor
-                        ? onAccent(context.accent)
-                        : Theme.of(context).colorScheme.onSurface,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  onSelected: (_) => setSheetState(() => customTenor = true),
                 ),
               ],
-            ),
-            if (customTenor) ...[
-              const SizedBox(height: 12),
-              TextField(
-                controller: customCtrl,
-                keyboardType: TextInputType.number,
-                maxLength: 2,
-                decoration: InputDecoration(
-                  labelText: AppLocalizations.of(
-                    context,
-                  )!.paylaterInstallmentCountLabel,
-                  counterText: '',
+              const SizedBox(height: 16),
+              FormSectionLabel(
+                AppLocalizations.of(context)!.paylaterStartDateLabel,
+              ),
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () async {
+                  final picked = await showDatePicker(
+                    context: context,
+                    initialDate: selectedDate,
+                    firstDate: DateTime(2020),
+                    lastDate: DateTime.now(),
+                  );
+                  if (picked != null) {
+                    setSheetState(() => selectedDate = picked);
+                  }
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.calendar_today_outlined, size: 20),
+                      const SizedBox(width: 12),
+                      Expanded(child: Text(formatDate(selectedDate))),
+                      const Icon(Icons.chevron_right, size: 20),
+                    ],
+                  ),
                 ),
               ),
+              const SizedBox(height: 8),
+              CategoryPickerSection(
+                kind: 'expense',
+                selectedId: selectedCategoryId,
+                onSelected: (c) =>
+                    setSheetState(() => selectedCategoryId = c.id),
+              ),
             ],
-            const SizedBox(height: 8),
-            AnimatedBuilder(
-              animation: Listenable.merge([totalCtrl, customCtrl]),
-              builder: (context, _) {
-                final l10n = AppLocalizations.of(context)!;
-                final total = parseAmountInput(totalCtrl.text);
-                final wallet = paylater.firstWhere(
-                  (w) => w.id == selectedWalletId,
-                );
-                final effTenor = customTenor
-                    ? (int.tryParse(customCtrl.text.trim()) ?? 0)
-                    : tenor;
-                final quote = total > 0 && effTenor >= 1
-                    ? calcTenor(
-                        principal: total,
-                        tenor: effTenor,
-                        monthlyRatePercent: wallet.interestRateMonthly,
-                      )
-                    : null;
-                return Text(
-                  quote == null
-                      ? (total <= 0
-                            ? l10n.txEnterAmountBreakdown
-                            : l10n.paylaterEnterCount)
-                      : quote.totalInterest == null
-                      ? l10n.txInstallmentNoRate(
-                          formatMoney(quote.monthlyAmount),
-                        )
-                      // gen-l10n orders params alphabetically:
-                      // interest, monthly, total.
-                      : l10n.txInstallmentQuote(
-                          formatMoney(quote.totalInterest!),
-                          formatMoney(quote.monthlyAmount),
-                          formatMoney(quote.totalPayable),
-                        ),
-                  style: TextStyle(color: context.textMuted, fontSize: 13),
-                );
-              },
-            ),
-            const SizedBox(height: 16),
-            CategoryPickerSection(
-              kind: 'expense',
-              selectedId: selectedCategoryId,
-              onSelected: (c) => setSheetState(() => selectedCategoryId = c.id),
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
     if (saved == true && mounted) {

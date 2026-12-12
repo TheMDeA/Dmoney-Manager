@@ -81,6 +81,7 @@ void main() {
     await settle(tester);
 
     await tester.ensureVisible(find.byIcon(Icons.edit_outlined));
+    await settle(tester);
     await tester.tap(find.byIcon(Icons.edit_outlined));
     await settle(tester);
     expect(find.text('Edit installment plan'), findsOneWidget);
@@ -134,6 +135,7 @@ void main() {
     await settle(tester);
 
     await tester.ensureVisible(find.byIcon(Icons.edit_outlined));
+    await settle(tester);
     await tester.tap(find.byIcon(Icons.edit_outlined));
     await settle(tester);
     expect(
@@ -197,6 +199,7 @@ void main() {
     await settle(tester);
 
     await tester.ensureVisible(find.byIcon(Icons.edit_outlined));
+    await settle(tester);
     await tester.tap(find.byIcon(Icons.edit_outlined));
     await settle(tester);
     expect(find.text('Edit installment plan'), findsOneWidget);

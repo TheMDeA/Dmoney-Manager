@@ -34,21 +34,39 @@ int totalPaylaterOutstanding(List<Wallet> wallets) =>
     paylaterWallets(wallets).fold(0, (s, w) => s + paylaterOutstanding(w));
 
 /// Repayments into paylater wallets in a transaction list: transfers
-/// whose destination is a paylater wallet. Purchases (expenses on the
-/// paylater wallet) are deliberately excluded — repayments are money
-/// out of the user's other wallets, shown separately from spending.
+/// whose destination is a paylater wallet (principal), plus any linked
+/// fee expense rows on the payer wallet whose `transferId` points to one
+/// of those transfers. Purchases (expenses on the paylater wallet) are
+/// deliberately excluded — repayments are money out of the user's other
+/// wallets, shown separately from spending.
 int paylaterRepayments(
   Iterable<Transaction> transactions,
   Set<int> paylaterIds,
-) => transactions
-    .where(
-      (t) =>
-          t.kind == 'transfer' &&
-          t.toWalletId != null &&
-          paylaterIds.contains(t.toWalletId) &&
-          !paylaterIds.contains(t.walletId),
-    )
-    .fold(0, (s, t) => s + t.amount);
+) {
+  final list = transactions is List<Transaction>
+      ? transactions
+      : transactions.toList();
+  final repaymentTransferIds = <int>{};
+  var total = 0;
+  for (final t in list) {
+    if (t.kind == 'transfer' &&
+        t.toWalletId != null &&
+        paylaterIds.contains(t.toWalletId) &&
+        !paylaterIds.contains(t.walletId)) {
+      repaymentTransferIds.add(t.id);
+      total += t.amount;
+    }
+  }
+  for (final t in list) {
+    if (t.kind == 'expense' &&
+        t.transferId != null &&
+        repaymentTransferIds.contains(t.transferId) &&
+        !paylaterIds.contains(t.walletId)) {
+      total += t.amount;
+    }
+  }
+  return total;
+}
 
 /// Combined credit limit across paylater wallets that have one set.
 int totalPaylaterLimit(List<Wallet> wallets) => paylaterWallets(
@@ -162,16 +180,26 @@ DateTime? walletNextDueDate(Wallet w, DateTime from) {
 }
 
 /// The paylater wallet whose bill comes due soonest, with its due date.
-/// Only wallets with an outstanding amount and a due day set are eligible;
-/// null when nothing is due.
+/// When active plans exist on a wallet, the earliest payable plan group's
+/// due date ([dueInstallmentGroup]) takes precedence so overdue bills
+/// surface ahead of future cycles; otherwise falls back to
+/// [walletNextDueDate] when money is owed. Null when nothing is due.
 ({Wallet wallet, DateTime dueDate})? nextPaylaterDue(
   List<Wallet> wallets,
-  DateTime now,
-) {
+  DateTime now, {
+  List<InstallmentPlan> plans = const [],
+}) {
   ({Wallet wallet, DateTime dueDate})? best;
   for (final w in paylaterWallets(wallets)) {
-    if (paylaterOutstanding(w) <= 0) continue;
-    final due = walletNextDueDate(w, now);
+    final group = dueInstallmentGroup(plans, w);
+    final DateTime? due;
+    if (group != null) {
+      due = group.dueDate;
+    } else if (paylaterOutstanding(w) > 0) {
+      due = walletNextDueDate(w, now);
+    } else {
+      continue;
+    }
     if (due == null) continue;
     if (best == null || due.isBefore(best.dueDate)) {
       best = (wallet: w, dueDate: due);
@@ -180,11 +208,45 @@ DateTime? walletNextDueDate(Wallet w, DateTime from) {
   return best;
 }
 
-/// Amount due this cycle: outstanding on wallets whose next due date
-/// falls in [now]'s calendar month.
-int dueThisCycle(List<Wallet> wallets, DateTime now) {
+/// Amount due this cycle: for wallets with active payable plans, sums
+/// every unpaid installment that is overdue or falls in [now]'s calendar
+/// month (never pulling in future months' installments); for wallets with
+/// no active payable plans, falls back to [paylaterOutstanding] when
+/// [walletNextDueDate] falls in [now]'s calendar month.
+int dueThisCycle(
+  List<Wallet> wallets,
+  DateTime now, {
+  List<InstallmentPlan> plans = const [],
+}) {
   var sum = 0;
   for (final w in paylaterWallets(wallets)) {
+    final activePlans = [
+      for (final p in plans)
+        if (p.walletId == w.id &&
+            !isPlanComplete(p) &&
+            installmentDueAmount(p) > 0)
+          p,
+    ];
+    if (activePlans.isNotEmpty) {
+      for (final p in activePlans) {
+        for (var idx = p.paidCount; idx < p.totalCount; idx++) {
+          final amt = installmentAmountAt(p, idx);
+          if (amt <= 0) continue;
+          final due = installmentDueDateAt(
+            p,
+            idx,
+            w.dueDay,
+            walletStatementDay: w.statementDay,
+          );
+          if (due == null) continue;
+          if (classifyDueDate(due, now) == DueUrgency.overdue ||
+              (due.year == now.year && due.month == now.month)) {
+            sum += amt;
+          }
+        }
+      }
+      continue;
+    }
     if (paylaterOutstanding(w) <= 0) continue;
     final due = walletNextDueDate(w, now);
     if (due == null) continue;
@@ -258,6 +320,7 @@ autoPlanParams({
   required double? monthlyRatePercent,
   required String note,
   String? categoryName,
+  int? customMonthlyAmount,
 }) {
   if (!isNew ||
       transactionKind != 'expense' ||
@@ -271,6 +334,10 @@ autoPlanParams({
     tenor: tenor,
     monthlyRatePercent: monthlyRatePercent,
   );
+  final installmentAmount =
+      customMonthlyAmount != null && customMonthlyAmount > 0
+      ? customMonthlyAmount
+      : quote.monthlyAmount;
   final trimmedNote = note.trim();
   final trimmedCategory = categoryName?.trim() ?? '';
   final name = trimmedNote.isNotEmpty
@@ -281,7 +348,7 @@ autoPlanParams({
   return (
     name: name,
     totalAmount: amount,
-    installmentAmount: quote.monthlyAmount,
+    installmentAmount: installmentAmount,
     totalCount: tenor,
   );
 }
@@ -425,6 +492,66 @@ dueInstallmentGroup(List<InstallmentPlan> plans, Wallet wallet) {
   );
 }
 
+/// Target `(dueDate, amount)` for a wallet's due-date reminder notification.
+///
+/// Quotes the earliest upcoming installment group whose 9:00 AM schedule time
+/// has not yet passed (skipping already-overdue installments because
+/// [NotificationService.schedulePaylaterReminder] drops past triggers). Falls
+/// back to `(walletNextDueDate, paylaterOutstanding)` only when the wallet has
+/// no active payable plans; returns null when nothing is schedulable.
+({DateTime dueDate, int amount})? paylaterReminderTarget(
+  Wallet wallet,
+  List<InstallmentPlan> plans,
+  DateTime now,
+) {
+  if (wallet.kind != 'paylater' || wallet.dueDay == null) return null;
+  final activePlans = [
+    for (final p in plans)
+      if (p.walletId == wallet.id &&
+          !isPlanComplete(p) &&
+          installmentDueAmount(p) > 0)
+        p,
+  ];
+  if (activePlans.isEmpty) {
+    final outstanding = paylaterOutstanding(wallet);
+    if (outstanding <= 0) return null;
+    final due = walletNextDueDate(wallet, now);
+    return due == null ? null : (dueDate: due, amount: outstanding);
+  }
+  final candidates = <(DateTime dueDate, int amount)>[];
+  for (final p in activePlans) {
+    for (var idx = p.paidCount; idx < p.totalCount; idx++) {
+      final amt = installmentAmountAt(p, idx);
+      if (amt <= 0) continue;
+      final due = installmentDueDateAt(
+        p,
+        idx,
+        wallet.dueDay,
+        walletStatementDay: wallet.statementDay,
+      );
+      if (due == null) continue;
+      final cutoff = DateTime(due.year, due.month, due.day, 9);
+      if (!cutoff.isBefore(now)) {
+        candidates.add((due, amt));
+        break;
+      }
+    }
+  }
+  if (candidates.isEmpty) return null;
+  var earliest = candidates.first.$1;
+  for (final c in candidates) {
+    if (c.$1.isBefore(earliest)) earliest = c.$1;
+  }
+  bool sameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+  var amount = 0;
+  for (final c in candidates) {
+    if (sameDay(c.$1, earliest)) amount += c.$2;
+  }
+  if (amount <= 0) return null;
+  return (dueDate: earliest, amount: amount);
+}
+
 /// Due date of a plan's next unpaid installment. Returns null for
 /// complete plans. A date in the past means that installment is
 /// overdue; it is shown as-is rather than rolled forward, so the
@@ -449,8 +576,25 @@ DateTime? nextInstallmentDueDate(
   InstallmentPlan plan,
   int? walletDueDay, {
   int? walletStatementDay,
+}) => installmentDueDateAt(
+  plan,
+  plan.paidCount,
+  walletDueDay,
+  walletStatementDay: walletStatementDay,
+);
+
+/// Due date of the zero-based [installmentIndex]-th installment of [plan],
+/// or null if [installmentIndex] is outside `0 .. totalCount - 1`. Uses the
+/// same billing-cycle or legacy month anchoring as [nextInstallmentDueDate].
+DateTime? installmentDueDateAt(
+  InstallmentPlan plan,
+  int installmentIndex,
+  int? walletDueDay, {
+  int? walletStatementDay,
 }) {
-  if (plan.paidCount >= plan.totalCount) return null;
+  if (installmentIndex < 0 || installmentIndex >= plan.totalCount) {
+    return null;
+  }
   if (walletStatementDay != null && walletDueDay != null) {
     final first = statementDateFor(
       purchaseDate: plan.createdAt,
@@ -458,21 +602,219 @@ DateTime? nextInstallmentDueDate(
     );
     final lastDay = DateTime(
       first.year,
-      first.month + plan.paidCount + 1,
+      first.month + installmentIndex + 1,
       0,
     ).day;
     final statement = DateTime(
       first.year,
-      first.month + plan.paidCount,
+      first.month + installmentIndex,
       walletStatementDay.clamp(1, lastDay),
     );
     return dueDateForStatement(statementDate: statement, dueDay: walletDueDay);
   }
   final day = walletDueDay ?? plan.createdAt.day;
   final year = plan.createdAt.year;
-  final month = plan.createdAt.month + plan.paidCount + 1;
+  final month = plan.createdAt.month + installmentIndex + 1;
   final lastDay = DateTime(year, month + 1, 0).day;
   return DateTime(year, month, day.clamp(1, lastDay));
+}
+
+/// Calendar-day urgency of a due date relative to [now].
+enum DueUrgency { overdue, dueToday, dueSoon, upcoming }
+
+/// Classifies [dueDate] vs [now] by calendar day (time-of-day ignored).
+DueUrgency classifyDueDate(
+  DateTime dueDate,
+  DateTime now, {
+  int soonDays = 3,
+}) {
+  final today = DateTime.utc(now.year, now.month, now.day);
+  final due = DateTime.utc(dueDate.year, dueDate.month, dueDate.day);
+  final diffDays = due.difference(today).inDays;
+  if (diffDays < 0) return DueUrgency.overdue;
+  if (diffDays == 0) return DueUrgency.dueToday;
+  if (diffDays <= soonDays) return DueUrgency.dueSoon;
+  return DueUrgency.upcoming;
+}
+
+/// Payable amount of the zero-based [installmentIndex]-th installment of
+/// [plan]. Returns 0 when [installmentIndex] is out of range or nothing
+/// remains; the final installment absorbs any rounding residue.
+int installmentAmountAt(InstallmentPlan plan, int installmentIndex) {
+  if (installmentIndex < 0 || installmentIndex >= plan.totalCount) return 0;
+  final obligation = planObligation(plan);
+  final alreadyBefore = installmentIndex * plan.installmentAmount;
+  final remaining = obligation - alreadyBefore;
+  if (remaining <= 0) return 0;
+  if (installmentIndex == plan.totalCount - 1) return remaining;
+  return plan.installmentAmount < remaining
+      ? plan.installmentAmount
+      : remaining;
+}
+
+/// Total amount needed to pay the next [count] remaining installments of [p].
+int multiInstallmentAmount(InstallmentPlan p, int count) {
+  final remainingCount = p.totalCount - p.paidCount;
+  final steps = count.clamp(0, remainingCount < 0 ? 0 : remainingCount);
+  var sum = 0;
+  for (var i = 0; i < steps; i++) {
+    sum += installmentAmountAt(p, p.paidCount + i);
+  }
+  return sum;
+}
+
+/// Splits the [installmentIndex]-th installment of [plan] into principal
+/// (transferred to the paylater wallet so debt settles to exact Rp 0) and
+/// interest/fee (booked on the payer wallet). For unrated/0% plans where
+/// [planObligation] does not exceed [InstallmentPlan.totalAmount], fee is 0
+/// and the full installment is principal.
+({int principal, int fee}) installmentPaymentSplit(
+  InstallmentPlan plan,
+  int installmentIndex,
+) {
+  final total = installmentAmountAt(plan, installmentIndex);
+  if (total <= 0) return (principal: 0, fee: 0);
+  final obligation = planObligation(plan);
+  if (obligation <= plan.totalAmount || plan.totalAmount <= 0) {
+    return (principal: total, fee: 0);
+  }
+  final basePrincipal = plan.totalAmount ~/ plan.totalCount;
+  final remainder = plan.totalAmount % plan.totalCount;
+  final rawPrincipal = installmentIndex >= plan.totalCount - remainder
+      ? basePrincipal + 1
+      : basePrincipal;
+  final principal = rawPrincipal.clamp(0, total);
+  final fee = total - principal;
+  return (principal: principal, fee: fee);
+}
+
+/// One bucket in the upcoming Paylater bills monthly forecast: either the
+/// leading aggregate overdue bucket (`isOverdue == true`) or a single calendar
+/// month's scheduled installments (`isOverdue == false`).
+class UpcomingBillBucket {
+  const UpcomingBillBucket({
+    required this.isOverdue,
+    required this.month,
+    required this.amount,
+    required this.installmentCount,
+  });
+
+  final bool isOverdue;
+  final DateTime month;
+  final int amount;
+  final int installmentCount;
+}
+
+/// Groups every unpaid installment across all active [plans] by due month,
+/// putting all overdue installments into a single leading overdue bucket.
+List<UpcomingBillBucket> buildUpcomingBillsForecast(
+  List<InstallmentPlan> plans,
+  Map<int, Wallet> walletsById,
+  DateTime now,
+) {
+  var overdueAmount = 0;
+  var overdueCount = 0;
+  DateTime? earliestOverdueMonth;
+  final byMonth = <DateTime, ({int amount, int count})>{};
+
+  for (final p in plans) {
+    if (isPlanComplete(p)) continue;
+    final wallet = walletsById[p.walletId];
+    for (var idx = p.paidCount; idx < p.totalCount; idx++) {
+      final amt = installmentAmountAt(p, idx);
+      if (amt <= 0) continue;
+      final due = installmentDueDateAt(
+        p,
+        idx,
+        wallet?.dueDay,
+        walletStatementDay: wallet?.statementDay,
+      );
+      if (due == null) continue;
+      final monthKey = DateTime(due.year, due.month);
+      if (classifyDueDate(due, now) == DueUrgency.overdue) {
+        overdueAmount += amt;
+        overdueCount++;
+        if (earliestOverdueMonth == null ||
+            monthKey.isBefore(earliestOverdueMonth)) {
+          earliestOverdueMonth = monthKey;
+        }
+      } else {
+        final prev = byMonth[monthKey];
+        byMonth[monthKey] = (
+          amount: (prev?.amount ?? 0) + amt,
+          count: (prev?.count ?? 0) + 1,
+        );
+      }
+    }
+  }
+
+  final months = byMonth.keys.toList()..sort();
+  return [
+    if (overdueCount > 0)
+      UpcomingBillBucket(
+        isOverdue: true,
+        month: earliestOverdueMonth ?? DateTime(now.year, now.month),
+        amount: overdueAmount,
+        installmentCount: overdueCount,
+      ),
+    for (final m in months)
+      UpcomingBillBucket(
+        isOverdue: false,
+        month: m,
+        amount: byMonth[m]!.amount,
+        installmentCount: byMonth[m]!.count,
+      ),
+  ];
+}
+
+/// Whether every installment on [p] has been paid.
+bool isPlanComplete(InstallmentPlan p) => p.paidCount >= p.totalCount;
+
+/// Orders active plans with the soonest next due date first (including
+/// overdue items), plans with no due date after dated ones, and ties
+/// broken by newest creation date (then descending id).
+List<InstallmentPlan> sortActivePlans(
+  List<InstallmentPlan> plans,
+  Map<int, Wallet> walletsById,
+) {
+  final decorated = [
+    for (final p in plans)
+      (
+        plan: p,
+        due: nextInstallmentDueDate(
+          p,
+          walletsById[p.walletId]?.dueDay,
+          walletStatementDay: walletsById[p.walletId]?.statementDay,
+        ),
+      ),
+  ];
+  decorated.sort((a, b) {
+    final ad = a.due;
+    final bd = b.due;
+    if (ad != null && bd != null) {
+      final cmp = ad.compareTo(bd);
+      if (cmp != 0) return cmp;
+    } else if (ad != null) {
+      return -1;
+    } else if (bd != null) {
+      return 1;
+    }
+    final createdCmp = b.plan.createdAt.compareTo(a.plan.createdAt);
+    if (createdCmp != 0) return createdCmp;
+    return b.plan.id.compareTo(a.plan.id);
+  });
+  return [for (final item in decorated) item.plan];
+}
+
+/// Orders completed plans newest first (then descending id).
+List<InstallmentPlan> sortCompletedPlans(List<InstallmentPlan> plans) {
+  final copy = List<InstallmentPlan>.of(plans);
+  copy.sort((a, b) {
+    final createdCmp = b.createdAt.compareTo(a.createdAt);
+    if (createdCmp != 0) return createdCmp;
+    return b.id.compareTo(a.id);
+  });
+  return copy;
 }
 
 /// Display label for a paylater wallet's balance: the owed amount as a

@@ -132,6 +132,8 @@ String formatDateTime(DateTime d) =>
     DateFormat('dd MMM yyyy, HH:mm', appLocaleCode).format(d);
 String formatDate(DateTime d) =>
     DateFormat('dd MMM yyyy', appLocaleCode).format(d);
+String formatMonthYear(DateTime d) =>
+    DateFormat('MMM yyyy', appLocaleCode).format(d);
 
 /// "19.42" — matches the app's HH.mm time convention.
 String formatTime(DateTime d) => DateFormat('HH.mm').format(d);

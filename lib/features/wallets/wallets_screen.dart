@@ -257,41 +257,39 @@ class _WalletsScreenState extends ConsumerState<WalletsScreen> {
     String m(int v) => hidden ? maskMoneyText(formatMoney(v)) : formatMoney(v);
     final outstanding = totalPaylaterOutstanding(wallets);
     final ratio = paylaterLimitUsedRatio(wallets);
-    final next = nextPaylaterDue(wallets, DateTime.now());
-    // The "Next due" line shows what the dashboard's Next-due card
-    // pays: the installments due together on the next due date, not
-    // the wallet's full outstanding — falling back to the full
-    // outstanding when the wallet has no payable plan.
-    final subtitle = next == null
-        ? Text(
+    // The "Next due" line uses active plans so overdue installments
+    // surface ahead of future wallets, and shows only the installments
+    // due together on that date — falling back to full outstanding when
+    // the wallet has no payable plan.
+    final subtitle = StreamBuilder<List<InstallmentPlan>>(
+      stream: db.watchInstallmentPlans(),
+      builder: (context, snap) {
+        final plans = snap.data ?? const <InstallmentPlan>[];
+        final next = nextPaylaterDue(wallets, DateTime.now(), plans: plans);
+        if (next == null) {
+          return Text(
             [
-              if (ratio != null)
-                l10n.walletLimitUsed((ratio * 100).round()),
+              if (ratio != null) l10n.walletLimitUsed((ratio * 100).round()),
             ].join(' · '),
             style: TextStyle(color: context.textMuted, fontSize: 12),
-          )
-        : StreamBuilder<List<InstallmentPlan>>(
-            stream: db.watchInstallmentPlans(),
-            builder: (context, snap) {
-              final plans = snap.data ?? const <InstallmentPlan>[];
-              final group = dueInstallmentGroup(plans, next.wallet);
-              final amount =
-                  group?.amount ?? paylaterOutstanding(next.wallet);
-              final dueDate = group?.dueDate ?? next.dueDate;
-              return Text(
-                [
-                  if (ratio != null)
-                    l10n.walletLimitUsed((ratio * 100).round()),
-                  l10n.walletPaylaterNextDue(
-                    m(amount),
-                    formatDate(dueDate),
-                    next.wallet.name,
-                  ),
-                ].join(' · '),
-                style: TextStyle(color: context.textMuted, fontSize: 12),
-              );
-            },
           );
+        }
+        final group = dueInstallmentGroup(plans, next.wallet);
+        final amount = group?.amount ?? paylaterOutstanding(next.wallet);
+        final dueDate = group?.dueDate ?? next.dueDate;
+        return Text(
+          [
+            if (ratio != null) l10n.walletLimitUsed((ratio * 100).round()),
+            l10n.walletPaylaterNextDue(
+              m(amount),
+              formatDate(dueDate),
+              next.wallet.name,
+            ),
+          ].join(' · '),
+          style: TextStyle(color: context.textMuted, fontSize: 12),
+        );
+      },
+    );
     return GestureDetector(
       onTap: () {
         Haptics.select();

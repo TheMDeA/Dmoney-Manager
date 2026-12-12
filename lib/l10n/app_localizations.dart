@@ -4148,6 +4148,148 @@ abstract class AppLocalizations {
   /// **'Wallet not found for this plan.'**
   String get paylaterWalletNotFound;
 
+  /// No description provided for @paylaterTabActive.
+  ///
+  /// In en, this message translates to:
+  /// **'Active ({count})'**
+  String paylaterTabActive(int count);
+
+  /// No description provided for @paylaterTabCompleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Completed ({count})'**
+  String paylaterTabCompleted(int count);
+
+  /// No description provided for @paylaterCompletedSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'{amount} paid · {count, plural, one{1 installment} other{{count} installments}}'**
+  String paylaterCompletedSummary(String amount, int count);
+
+  /// No description provided for @paylaterAllPaidOff.
+  ///
+  /// In en, this message translates to:
+  /// **'All installments are paid off.'**
+  String get paylaterAllPaidOff;
+
+  /// No description provided for @paylaterNoActivePlans.
+  ///
+  /// In en, this message translates to:
+  /// **'No active plans.'**
+  String get paylaterNoActivePlans;
+
+  /// No description provided for @paylaterNoCompletedPlans.
+  ///
+  /// In en, this message translates to:
+  /// **'No completed plans yet.'**
+  String get paylaterNoCompletedPlans;
+
+  /// No description provided for @paylaterOverdue.
+  ///
+  /// In en, this message translates to:
+  /// **'Overdue'**
+  String get paylaterOverdue;
+
+  /// No description provided for @paylaterDueToday.
+  ///
+  /// In en, this message translates to:
+  /// **'Due today'**
+  String get paylaterDueToday;
+
+  /// No description provided for @paylaterDueSoon.
+  ///
+  /// In en, this message translates to:
+  /// **'Due soon'**
+  String get paylaterDueSoon;
+
+  /// No description provided for @paylaterUpcomingBills.
+  ///
+  /// In en, this message translates to:
+  /// **'Upcoming bills'**
+  String get paylaterUpcomingBills;
+
+  /// No description provided for @paylaterBillCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one{1 bill} other{{count} bills}}'**
+  String paylaterBillCount(int count);
+
+  /// No description provided for @paylaterProviderNextBill.
+  ///
+  /// In en, this message translates to:
+  /// **'Due {date} · {amount}'**
+  String paylaterProviderNextBill(String date, String amount);
+
+  /// No description provided for @paylaterZeroPromoChip.
+  ///
+  /// In en, this message translates to:
+  /// **'0% promo'**
+  String get paylaterZeroPromoChip;
+
+  /// No description provided for @paylaterCustomMonthlyChip.
+  ///
+  /// In en, this message translates to:
+  /// **'Custom monthly'**
+  String get paylaterCustomMonthlyChip;
+
+  /// No description provided for @paylaterCustomMonthlyLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Monthly installment'**
+  String get paylaterCustomMonthlyLabel;
+
+  /// No description provided for @paylaterEnterMonthly.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter the monthly installment amount'**
+  String get paylaterEnterMonthly;
+
+  /// No description provided for @paylaterPaySheetTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Pay {plan}'**
+  String paylaterPaySheetTitle(String plan);
+
+  /// No description provided for @paylaterPayOneInstallment.
+  ///
+  /// In en, this message translates to:
+  /// **'Pay 1 installment'**
+  String get paylaterPayOneInstallment;
+
+  /// No description provided for @paylaterPayOffRemaining.
+  ///
+  /// In en, this message translates to:
+  /// **'Pay off all ({count} left)'**
+  String paylaterPayOffRemaining(int count);
+
+  /// No description provided for @paylaterPayCustomCountLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Pay multiple installments'**
+  String get paylaterPayCustomCountLabel;
+
+  /// No description provided for @paylaterPayCountAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Pay {count, plural, one{1 installment} other{{count} installments}} ({amount})'**
+  String paylaterPayCountAction(int count, String amount);
+
+  /// No description provided for @paylaterPaidOffPlan.
+  ///
+  /// In en, this message translates to:
+  /// **'Paid off {plan} ({amount})'**
+  String paylaterPaidOffPlan(String amount, String plan);
+
+  /// No description provided for @paylaterPaidMultipleInstallments.
+  ///
+  /// In en, this message translates to:
+  /// **'Paid {count} installments ({amount}) for {plan}'**
+  String paylaterPaidMultipleInstallments(
+    String amount,
+    int count,
+    String plan,
+  );
+
   /// No description provided for @walletAddWallet.
   ///
   /// In en, this message translates to:

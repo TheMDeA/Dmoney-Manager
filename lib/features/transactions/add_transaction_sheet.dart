@@ -108,6 +108,9 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
   int _tenor = 1;
   bool _customTenor = false;
   final _customTenorCtrl = TextEditingController();
+  bool _zeroInterestPromo = false;
+  bool _customMonthly = false;
+  final _customMonthlyCtrl = TextEditingController();
   int _lastQuoteAmount = -1;
 
   /// The tenor a save should use: the typed count while Custom is on
@@ -119,6 +122,7 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
   Completer<void>? _successGate;
   String? _descError;
   String? _tenorError;
+  String? _customMonthlyError;
   String? _amountError;
   String? _categoryError;
   String? _walletError;
@@ -198,6 +202,7 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
     _descCtrl.addListener(_onDescChanged);
     _amountCtrl.addListener(_onAmountChanged);
     _customTenorCtrl.addListener(_onCustomTenorChanged);
+    _customMonthlyCtrl.addListener(_onCustomMonthlyChanged);
     // Rebuild when the description field gains/loses focus so the
     // autocomplete list shows and hides at the right time.
     _descFocus.addListener(() {
@@ -216,8 +221,10 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
     _descCtrl.removeListener(_onDescChanged);
     _amountCtrl.removeListener(_onAmountChanged);
     _customTenorCtrl.removeListener(_onCustomTenorChanged);
+    _customMonthlyCtrl.removeListener(_onCustomMonthlyChanged);
     _amountCtrl.dispose();
     _customTenorCtrl.dispose();
+    _customMonthlyCtrl.dispose();
     _descCtrl.dispose();
     _memoCtrl.dispose();
     _descFocus.dispose();
@@ -252,6 +259,11 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
   /// Typing in the Custom tenor field rebuilds the quote.
   void _onCustomTenorChanged() {
     if (mounted) setState(() => _tenorError = null);
+  }
+
+  /// Typing in the Custom monthly field rebuilds the quote.
+  void _onCustomMonthlyChanged() {
+    if (mounted) setState(() => _customMonthlyError = null);
   }
 
   /// Inline field error, styled like the description field's error text.
@@ -852,13 +864,49 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
     const tenors = [1, 3, 6, 12];
     final amount = parseAmountInput(_amountCtrl.text);
     final effTenor = _effectiveTenor;
+    final hasWalletRate =
+        wallet.interestRateMonthly != null && wallet.interestRateMonthly! > 0;
+    final effectiveRate = (_zeroInterestPromo && hasWalletRate)
+        ? null
+        : wallet.interestRateMonthly;
     final quote = amount > 0 && effTenor >= 1
         ? calcTenor(
             principal: amount,
             tenor: effTenor,
-            monthlyRatePercent: wallet.interestRateMonthly,
+            monthlyRatePercent: effectiveRate,
           )
         : null;
+    final String quoteText;
+    if (_customMonthly) {
+      final monthly = parseAmountInput(_customMonthlyCtrl.text);
+      if (monthly <= 0) {
+        quoteText = l10n.paylaterEnterMonthly;
+      } else if (amount > 0 &&
+          effTenor >= 1 &&
+          monthly * effTenor > amount + (effTenor ~/ 2)) {
+        final totalPayable = monthly * effTenor;
+        quoteText = l10n.txInstallmentQuote(
+          formatMoney(totalPayable - amount),
+          formatMoney(monthly),
+          formatMoney(totalPayable),
+        );
+      } else {
+        quoteText = l10n.txInstallmentNoRate(formatMoney(monthly));
+      }
+    } else if (quote == null) {
+      quoteText = amount <= 0
+          ? l10n.txEnterAmountBreakdown
+          : l10n.paylaterEnterCount;
+    } else if (quote.totalInterest == null) {
+      quoteText = l10n.txInstallmentNoRate(formatMoney(quote.monthlyAmount));
+    } else {
+      // gen-l10n orders params alphabetically: interest, monthly, total.
+      quoteText = l10n.txInstallmentQuote(
+        formatMoney(quote.totalInterest!),
+        formatMoney(quote.monthlyAmount),
+        formatMoney(quote.totalPayable),
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -918,21 +966,78 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
         ],
         const SizedBox(height: 8),
         Text(
-          quote == null
-              ? (amount <= 0
-                    ? l10n.txEnterAmountBreakdown
-                    : l10n.paylaterEnterCount)
-              : quote.totalInterest == null
-              ? l10n.txInstallmentNoRate(formatMoney(quote.monthlyAmount))
-              // gen-l10n orders params alphabetically: interest, monthly, total.
-              : l10n.txInstallmentQuote(
-                  formatMoney(quote.totalInterest!),
-                  formatMoney(quote.monthlyAmount),
-                  formatMoney(quote.totalPayable),
-                ),
+          quoteText,
           style: TextStyle(color: context.textMuted, fontSize: 13),
         ),
         _fieldError(_tenorError),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          children: [
+            if (hasWalletRate)
+              ChoiceChip(
+                label: Text(l10n.paylaterZeroPromoChip),
+                selected: _zeroInterestPromo,
+                selectedColor: context.accent,
+                showCheckmark: false,
+                labelStyle: TextStyle(
+                  color: _zeroInterestPromo
+                      ? onAccent(context.accent)
+                      : Theme.of(context).colorScheme.onSurface,
+                  fontWeight: FontWeight.w600,
+                ),
+                onSelected: (_) => setState(() {
+                  _zeroInterestPromo = !_zeroInterestPromo;
+                  if (_zeroInterestPromo) {
+                    _customMonthly = false;
+                    _customMonthlyError = null;
+                  }
+                }),
+              ),
+            ChoiceChip(
+              label: Text(l10n.paylaterCustomMonthlyChip),
+              selected: _customMonthly,
+              selectedColor: context.accent,
+              showCheckmark: false,
+              labelStyle: TextStyle(
+                color: _customMonthly
+                    ? onAccent(context.accent)
+                    : Theme.of(context).colorScheme.onSurface,
+                fontWeight: FontWeight.w600,
+              ),
+              onSelected: (_) => setState(() {
+                _customMonthly = !_customMonthly;
+                _customMonthlyError = null;
+                if (_customMonthly) {
+                  _zeroInterestPromo = false;
+                  if (_customMonthlyCtrl.text.trim().isEmpty &&
+                      amount > 0 &&
+                      effTenor >= 1) {
+                    final curMonthly = calcTenor(
+                      principal: amount,
+                      tenor: effTenor,
+                      monthlyRatePercent: wallet.interestRateMonthly,
+                    ).monthlyAmount;
+                    _customMonthlyCtrl.text = formatAmountInput(curMonthly);
+                  }
+                }
+              }),
+            ),
+          ],
+        ),
+        if (_customMonthly) ...[
+          const SizedBox(height: 12),
+          TextField(
+            controller: _customMonthlyCtrl,
+            keyboardType: TextInputType.number,
+            inputFormatters: [ThousandsSeparatorInputFormatter()],
+            decoration: InputDecoration(
+              labelText: l10n.paylaterCustomMonthlyLabel,
+              prefixText: currencyFieldPrefix,
+            ),
+          ),
+          _fieldError(_customMonthlyError),
+        ],
       ],
     );
   }
@@ -1224,15 +1329,28 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
               setState(() => _tenorError = l10n.paylaterEnterCount);
               return;
             }
+            final customMonthlyVal = _customMonthly
+                ? parseAmountInput(_customMonthlyCtrl.text)
+                : 0;
+            if (_customMonthly && customMonthlyVal <= 0) {
+              setState(() => _customMonthlyError = l10n.paylaterEnterMonthly);
+              return;
+            }
+            final hasWalletRate =
+                wallet.interestRateMonthly != null &&
+                wallet.interestRateMonthly! > 0;
             plan = autoPlanParams(
               isNew: true,
               transactionKind: _kind,
               walletKind: wallet.kind,
               amount: amount,
               tenor: _effectiveTenor,
-              monthlyRatePercent: wallet.interestRateMonthly,
+              monthlyRatePercent: (_zeroInterestPromo && hasWalletRate)
+                  ? null
+                  : wallet.interestRateMonthly,
               note: desc,
               categoryName: category?.name,
+              customMonthlyAmount: _customMonthly ? customMonthlyVal : null,
             );
           }
         }
