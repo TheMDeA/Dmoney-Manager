@@ -483,8 +483,28 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
                 ),
               ),
             ),
-            if (_descFocus.hasFocus && _descSuggestions.isNotEmpty)
-              _descAutocompleteList(),
+            AnimatedSize(
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : AppMotion.normal,
+              curve: AppMotion.enter,
+              alignment: Alignment.topCenter,
+              child: AnimatedSwitcher(
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : AppMotion.fast,
+                switchInCurve: AppMotion.enter,
+                switchOutCurve: AppMotion.exit,
+                child: (_descFocus.hasFocus && _descSuggestions.isNotEmpty)
+                    ? KeyedSubtree(
+                        key: const ValueKey('desc-suggestions'),
+                        child: _descAutocompleteList(),
+                      )
+                    : const SizedBox.shrink(
+                        key: ValueKey('no-desc-suggestions'),
+                      ),
+              ),
+            ),
             const SizedBox(height: 16),
             Shaker(
               controller: _categoryShake,
@@ -515,6 +535,11 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
                 for (final w in wallets) {
                   if (w.id == _walletId) selected = w;
                 }
+                final showTenor = selected != null &&
+                    selected.kind == 'paylater' &&
+                    _kind == 'expense' &&
+                    !_editing;
+                final disabled = MediaQuery.disableAnimationsOf(context);
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -548,11 +573,22 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
                     // paylater wallet, where splitting across months is
                     // a real decision. The quote is display-only — it
                     // never creates an installment plan by itself.
-                    if (selected != null &&
-                        selected.kind == 'paylater' &&
-                        _kind == 'expense' &&
-                        !_editing)
-                      _tenorSection(selected, l10n),
+                    AnimatedSize(
+                      duration: disabled ? Duration.zero : AppMotion.normal,
+                      curve: AppMotion.enter,
+                      alignment: Alignment.topCenter,
+                      child: AnimatedSwitcher(
+                        duration: disabled ? Duration.zero : AppMotion.fast,
+                        switchInCurve: AppMotion.enter,
+                        switchOutCurve: AppMotion.exit,
+                        child: showTenor
+                            ? KeyedSubtree(
+                                key: ValueKey('tenor-${selected.id}'),
+                                child: _tenorSection(selected, l10n),
+                              )
+                            : const SizedBox.shrink(key: ValueKey('no-tenor')),
+                      ),
+                    ),
                   ],
                 );
               },
@@ -952,18 +988,38 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
             ),
           ],
         ),
-        if (_customTenor) ...[
-          const SizedBox(height: 12),
-          TextField(
-            controller: _customTenorCtrl,
-            keyboardType: TextInputType.number,
-            maxLength: 2,
-            decoration: InputDecoration(
-              labelText: l10n.paylaterInstallmentCountLabel,
-              counterText: '',
-            ),
+        AnimatedSize(
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : AppMotion.normal,
+          curve: AppMotion.enter,
+          alignment: Alignment.topCenter,
+          child: AnimatedSwitcher(
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : AppMotion.fast,
+            switchInCurve: AppMotion.enter,
+            switchOutCurve: AppMotion.exit,
+            child: _customTenor
+                ? Column(
+                    key: const ValueKey('custom-tenor'),
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _customTenorCtrl,
+                        keyboardType: TextInputType.number,
+                        maxLength: 2,
+                        decoration: InputDecoration(
+                          labelText: l10n.paylaterInstallmentCountLabel,
+                          counterText: '',
+                        ),
+                      ),
+                    ],
+                  )
+                : const SizedBox.shrink(key: ValueKey('no-custom-tenor')),
           ),
-        ],
+        ),
         const SizedBox(height: 8),
         Text(
           quoteText,
@@ -1025,19 +1081,39 @@ class _AddTransactionSheetState extends ConsumerState<AddTransactionSheet> {
             ),
           ],
         ),
-        if (_customMonthly) ...[
-          const SizedBox(height: 12),
-          TextField(
-            controller: _customMonthlyCtrl,
-            keyboardType: TextInputType.number,
-            inputFormatters: [ThousandsSeparatorInputFormatter()],
-            decoration: InputDecoration(
-              labelText: l10n.paylaterCustomMonthlyLabel,
-              prefixText: currencyFieldPrefix,
-            ),
+        AnimatedSize(
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : AppMotion.normal,
+          curve: AppMotion.enter,
+          alignment: Alignment.topCenter,
+          child: AnimatedSwitcher(
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : AppMotion.fast,
+            switchInCurve: AppMotion.enter,
+            switchOutCurve: AppMotion.exit,
+            child: _customMonthly
+                ? Column(
+                    key: const ValueKey('custom-monthly'),
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _customMonthlyCtrl,
+                        keyboardType: TextInputType.number,
+                        inputFormatters: [ThousandsSeparatorInputFormatter()],
+                        decoration: InputDecoration(
+                          labelText: l10n.paylaterCustomMonthlyLabel,
+                          prefixText: currencyFieldPrefix,
+                        ),
+                      ),
+                      _fieldError(_customMonthlyError),
+                    ],
+                  )
+                : const SizedBox.shrink(key: ValueKey('no-custom-monthly')),
           ),
-          _fieldError(_customMonthlyError),
-        ],
+        ),
       ],
     );
   }

@@ -2,6 +2,8 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 
+import 'pressable.dart';
+
 /// Frosted "liquid glass" card used for hero surfaces.
 class GlassCard extends StatelessWidget {
   const GlassCard({
@@ -30,7 +32,7 @@ class GlassCard extends StatelessWidget {
         : Colors.white.withValues(alpha: 0.65);
     final radius = BorderRadius.circular(borderRadius);
     final inner = Padding(padding: padding, child: child);
-    return ClipRRect(
+    final card = ClipRRect(
       borderRadius: radius,
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
@@ -68,5 +70,9 @@ class GlassCard extends StatelessWidget {
         ),
       ),
     );
+    if (onTap != null) {
+      return Pressable(pressedScale: 0.98, child: card);
+    }
+    return card;
   }
 }

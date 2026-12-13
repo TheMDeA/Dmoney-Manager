@@ -21,4 +21,12 @@ abstract final class AppMotion {
 
   static const Curve enter = Curves.easeOutCubic;
   static const Curve exit = Curves.easeInCubic;
+
+  /// Shared modal bottom-sheet timing aligned with [AppMotion].
+  static const AnimationStyle sheetAnimationStyle = AnimationStyle(
+    duration: normal,
+    reverseDuration: fast,
+    curve: enter,
+    reverseCurve: exit,
+  );
 }

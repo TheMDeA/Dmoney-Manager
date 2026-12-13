@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_accents.dart';
 import '../theme/app_colors.dart';
+import '../theme/app_motion.dart';
 import '../theme/app_text_styles.dart';
 import '../utils/category_icons.dart';
 import '../utils/formatters.dart';
@@ -23,6 +24,7 @@ Future<T?> showFormSheet<T>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
+    sheetAnimationStyle: AppMotion.sheetAnimationStyle,
     backgroundColor: Theme.of(context).colorScheme.surface,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
@@ -47,6 +49,7 @@ Future<T?> showSnackSheet<T>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
+    sheetAnimationStyle: AppMotion.sheetAnimationStyle,
     backgroundColor: Colors.transparent,
     builder: (context) => SheetScaffold(
       backgroundColor: backgroundColor ?? Theme.of(context).colorScheme.surface,

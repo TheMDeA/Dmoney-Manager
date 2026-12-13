@@ -13,6 +13,7 @@ import '../../core/utils/app_locale.dart';
 import 'package:dmoney_manager/l10n/app_localizations.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/haptics.dart';
+import '../../core/utils/paylater.dart';
 import '../../core/widgets/count_up_money.dart';
 import '../../core/widgets/entrance.dart';
 import '../../core/widgets/app_page_route.dart';
@@ -36,7 +37,8 @@ class StatsScreen extends ConsumerStatefulWidget {
   ConsumerState<StatsScreen> createState() => _StatsScreenState();
 }
 
-class _StatsScreenState extends ConsumerState<StatsScreen> {
+class _StatsScreenState extends ConsumerState<StatsScreen>
+    with SingleTickerProviderStateMixin {
   static const _animDuration = AppMotion.slow;
   static const _animCurve = Curves.easeOutCubic;
 
@@ -46,9 +48,16 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
   int _netWorthRange = 6;
   int? _trendSelected;
   int? _worthSelected;
+  int _monthSlideDir = 1;
+  late final AnimationController _monthShiftCtrl = AnimationController(
+    vsync: this,
+    duration: AppMotion.normal,
+    value: 1.0,
+  );
 
   @override
   void dispose() {
+    _monthShiftCtrl.dispose();
     _scrollController.dispose();
     super.dispose();
   }
@@ -63,22 +72,19 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
   late Stream<List<CategoryTotal>> _prevStream;
   late Stream<List<Category>> _categoriesStream;
   // Cash vs accrual: displayed flow totals (donut, insights, bars,
-  // trend, overview income/expense) are cash-basis — a paylater
-  // purchase is unpaid borrowing, so it only counts when an installment
-  // is paid. Balance reconstructions (net worth, opening/ending) stay
-  // accrual: every balance movement is an income/expense transaction,
-  // and the cash rule would carry paylater debt into months before the
-  // purchase. The 12-month monthly stream is therefore split in two:
-  // _monthlyStream (accrual) feeds net worth only, _cashMonthlyStream
-  // feeds the bars and the net-savings trend. Likewise _kindStream
-  // (accrual) feeds the opening/ending balance math only, while
-  // _cashKindStream feeds the displayed overview income/expense/net.
-  // Broadcast: _monthlyStream is also listened to by the net-worth
-  // card, _walletsStream by the overview and the net-worth card.
+  // trend, overview income/expense) AND the top Balance card (opening /
+  // ending balance) are cash-basis over non-paylater wallets — a paylater
+  // purchase is unpaid borrowing so it only counts when an installment is
+  // paid, keeping Ending balance equal to Home's Total balance and making
+  // Opening + Overview Total == Ending. Only Net worth stays accrual
+  // across all wallets (including Paylater liabilities), so the 12-month
+  // monthly stream is split in two: _monthlyStream (accrual) feeds net
+  // worth, _cashMonthlyStream feeds the bars and the net-savings trend.
+  // Broadcast: _monthlyStream is also listened to by the net-worth card,
+  // _walletsStream by the overview and the net-worth card.
   late Stream<List<MonthlyTotal>> _monthlyStream;
   late Stream<List<MonthlyTotal>> _cashMonthlyStream;
   late Stream<List<Wallet>> _walletsStream;
-  late Stream<List<KindTotal>> _kindStream;
   late Stream<List<KindTotal>> _cashKindStream;
   late Stream<List<KindTotal>> _afterStream;
 
@@ -119,17 +125,12 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
       accountId: accountId,
     );
     _walletsStream = db.watchWallets(accountId: accountId).asBroadcastStream();
-    _kindStream = db.watchKindTotals(
-      monthStart,
-      monthEnd,
-      accountId: accountId,
-    );
     _cashKindStream = db.watchCashKindTotals(
       monthStart,
       monthEnd,
       accountId: accountId,
     );
-    _afterStream = db.watchKindTotals(
+    _afterStream = db.watchCashKindTotals(
       monthEnd.add(const Duration(seconds: 1)),
       now,
       accountId: accountId,
@@ -141,19 +142,33 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
     return _month.year == now.year && _month.month == now.month;
   }
 
-  void _shiftMonth(int delta) => setState(() {
-    _month = DateTime(_month.year, _month.month + delta);
-    _touchedDonutIndex = -1;
-  });
+  void _triggerMonthSlide(int dir) {
+    _monthSlideDir = dir == 0 ? 1 : dir;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _monthShiftCtrl.value = 1.0;
+    } else {
+      _monthShiftCtrl.forward(from: 0);
+    }
+  }
+
+  void _shiftMonth(int delta) {
+    setState(() {
+      _month = DateTime(_month.year, _month.month + delta);
+      _touchedDonutIndex = -1;
+    });
+    _triggerMonthSlide(delta.sign);
+  }
 
   void _goToThisMonth() {
     final now = DateTime.now();
     final current = DateTime(now.year, now.month);
     if (current == _month) return;
+    final dir = current.isAfter(_month) ? 1 : -1;
     setState(() {
       _month = current;
       _touchedDonutIndex = -1;
     });
+    _triggerMonthSlide(dir);
   }
 
   Future<void> _pickMonth() async {
@@ -161,10 +176,12 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
     if (picked == null || !mounted) return;
     final target = DateTime(picked.year, picked.month);
     if (target == _month) return;
+    final dir = target.isAfter(_month) ? 1 : -1;
     setState(() {
       _month = target;
       _touchedDonutIndex = -1;
     });
+    _triggerMonthSlide(dir);
   }
 
   @override
@@ -266,35 +283,73 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    _overviewSection(context, hidden, l10n),
-                                    SectionHeader(
-                                      title: l10n.statsSpendingByCategory,
-                                      action: TextButton(
-                                        onPressed: () {
-                                          Haptics.select();
-                                          StructureScreen.open(
+                                    AnimatedBuilder(
+                                      animation: _monthShiftCtrl,
+                                      builder: (context, child) {
+                                        final t = AppMotion.enter.transform(
+                                          _monthShiftCtrl.value,
+                                        );
+                                        return Opacity(
+                                          opacity: _monthShiftCtrl.value >= 1.0
+                                              ? 1.0
+                                              : (0.35 + 0.65 * t)
+                                                    .clamp(0.0, 1.0),
+                                          child: FractionalTranslation(
+                                            translation:
+                                                _monthShiftCtrl.value >= 1.0
+                                                ? Offset.zero
+                                                : Offset(
+                                                    0.05 *
+                                                        _monthSlideDir *
+                                                        (1.0 - t),
+                                                    0,
+                                                  ),
+                                            child: child,
+                                          ),
+                                        );
+                                      },
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          _overviewSection(
                                             context,
-                                            month: _month,
-                                          );
-                                        },
-                                        child: Text(l10n.statsShowMore),
+                                            hidden,
+                                            l10n,
+                                          ),
+                                          SectionHeader(
+                                            title: l10n.statsSpendingByCategory,
+                                            action: TextButton(
+                                              onPressed: () {
+                                                Haptics.select();
+                                                StructureScreen.open(
+                                                  context,
+                                                  month: _month,
+                                                );
+                                              },
+                                              child: Text(l10n.statsShowMore),
+                                            ),
+                                          ),
+                                          _donut(
+                                            context,
+                                            donutTotals,
+                                            cats,
+                                            hidden,
+                                            l10n,
+                                          ),
+                                          SectionHeader(
+                                            title: l10n.statsInsights,
+                                          ),
+                                          _insightsCard(
+                                            context,
+                                            donutTotals,
+                                            prevTotals,
+                                            cats,
+                                            hidden,
+                                            l10n,
+                                          ),
+                                        ],
                                       ),
-                                    ),
-                                    _donut(
-                                      context,
-                                      donutTotals,
-                                      cats,
-                                      hidden,
-                                      l10n,
-                                    ),
-                                    SectionHeader(title: l10n.statsInsights),
-                                    _insightsCard(
-                                      context,
-                                      donutTotals,
-                                      prevTotals,
-                                      cats,
-                                      hidden,
-                                      l10n,
                                     ),
                                     SectionHeader(title: l10n.statsLast6Months),
                                     _bars(context, monthlyTotals, hidden, l10n),
@@ -332,9 +387,10 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
 
   /// Overview: opening/ending balance plus the month's income/expense/total,
   /// with a "Show more" link to the transaction history for the month.
-  /// Opening/ending are derived from the current wallet total minus the
-  /// net of later transactions (balance adjustments fold into the nearest
-  /// month).
+  /// Opening/ending are reconstructed from [combinedBalance] (non-paylater
+  /// wallets, matching Home's Total balance and Wallets' Combined balance)
+  /// minus cash-basis net movements after the selected month, so
+  /// `Opening + Overview Total == Ending` always holds.
   Widget _overviewSection(
     BuildContext context,
     bool hidden,
@@ -343,10 +399,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
     return StreamBuilder<List<Wallet>>(
       stream: _walletsStream,
       builder: (context, wSnap) {
-        final current = (wSnap.data ?? const <Wallet>[]).fold<int>(
-          0,
-          (s, w) => s + w.balance,
-        );
+        final current = combinedBalance(wSnap.data ?? const <Wallet>[]);
         return StreamBuilder<List<KindTotal>>(
           stream: _cashKindStream,
           builder: (context, cashSnap) {
@@ -356,125 +409,116 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
             };
             final income = kinds['income'] ?? 0;
             final expense = kinds['expense'] ?? 0;
+            final monthNet = income - expense;
             return StreamBuilder<List<KindTotal>>(
-              stream: _kindStream,
-              builder: (context, mSnap) {
-                // Accrual month net — balance math only. Opening/ending
-                // are balance reconstructions, so they stay accrual (a
-                // paylater purchase moves the balance but is excluded
-                // from cash totals).
-                final monthNet = _netOf(mSnap.data);
-                return StreamBuilder<List<KindTotal>>(
-                  stream: _afterStream,
-                  builder: (context, aSnap) {
-                    final afterNet = _netOf(aSnap.data);
-                    final opening = current - monthNet - afterNet;
-                    final ending = current - afterNet;
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        SectionHeader(title: l10n.statsBalance),
-                        Entrance(
-                          child: GlassCard(
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 4),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: _balanceCell(
-                                      context,
-                                      l10n.statsOpeningBalance,
-                                      opening,
-                                      hidden,
+              stream: _afterStream,
+              builder: (context, aSnap) {
+                final afterNet = _netOf(aSnap.data);
+                final opening = current - monthNet - afterNet;
+                final ending = current - afterNet;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SectionHeader(title: l10n.statsBalance),
+                    Entrance(
+                      child: GlassCard(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: _balanceCell(
+                                  context,
+                                  l10n.statsOpeningBalance,
+                                  opening,
+                                  hidden,
+                                ),
+                              ),
+                              Container(
+                                width: 1,
+                                height: 44,
+                                color: context.hairline,
+                              ),
+                              Expanded(
+                                child: _balanceCell(
+                                  context,
+                                  l10n.statsEndingBalance,
+                                  ending,
+                                  hidden,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    SectionHeader(title: l10n.statsOverview),
+                    Entrance(
+                      delay: const Duration(milliseconds: 80),
+                      child: GlassCard(
+                        child: Column(
+                          children: [
+                            _overviewRow(
+                              context,
+                              l10n.statsIncome,
+                              income,
+                              context.income,
+                              hidden: hidden,
+                            ),
+                            _overviewRow(
+                              context,
+                              l10n.statsExpense,
+                              expense,
+                              context.expense,
+                              format: (v) => '-${formatMoney(v)}',
+                              hidden: hidden,
+                            ),
+                            _overviewRow(
+                              context,
+                              l10n.statsTotal,
+                              income - expense,
+                              null,
+                              hidden: hidden,
+                            ),
+                            Divider(height: 1, color: context.hairline),
+                            InkWell(
+                              onTap: () {
+                                Haptics.select();
+                                Navigator.of(context).push(
+                                  AppPageRoute(
+                                    builder: (_) => TransactionsScreen(
+                                      initialMonth: _month,
                                     ),
                                   ),
-                                  Container(
-                                    width: 1,
-                                    height: 44,
-                                    color: context.hairline,
-                                  ),
-                                  Expanded(
-                                    child: _balanceCell(
-                                      context,
-                                      l10n.statsEndingBalance,
-                                      ending,
-                                      hidden,
+                                );
+                              },
+                              borderRadius: BorderRadius.circular(8),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 12,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Text(
+                                      l10n.statsShowMore,
+                                      style: TextStyle(
+                                        color: context.textMuted,
+                                      ),
                                     ),
-                                  ),
-                                ],
+                                    const Spacer(),
+                                    Icon(
+                                      Icons.chevron_right,
+                                      color: context.textMuted,
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
-                          ),
+                          ],
                         ),
-                        SectionHeader(title: l10n.statsOverview),
-                        Entrance(
-                          delay: const Duration(milliseconds: 80),
-                          child: GlassCard(
-                            child: Column(
-                              children: [
-                                _overviewRow(
-                                  context,
-                                  l10n.statsIncome,
-                                  income,
-                                  context.income,
-                                  hidden: hidden,
-                                ),
-                                _overviewRow(
-                                  context,
-                                  l10n.statsExpense,
-                                  expense,
-                                  context.expense,
-                                  format: (v) => '-${formatMoney(v)}',
-                                  hidden: hidden,
-                                ),
-                                _overviewRow(
-                                  context,
-                                  l10n.statsTotal,
-                                  income - expense,
-                                  null,
-                                  hidden: hidden,
-                                ),
-                                Divider(height: 1, color: context.hairline),
-                                InkWell(
-                                  onTap: () {
-                                    Haptics.select();
-                                    Navigator.of(context).push(
-                                      AppPageRoute(
-                                        builder: (_) => TransactionsScreen(
-                                          initialMonth: _month,
-                                        ),
-                                      ),
-                                    );
-                                  },
-                                  borderRadius: BorderRadius.circular(8),
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 12,
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        Text(
-                                          l10n.statsShowMore,
-                                          style: TextStyle(
-                                            color: context.textMuted,
-                                          ),
-                                        ),
-                                        const Spacer(),
-                                        Icon(
-                                          Icons.chevron_right,
-                                          color: context.textMuted,
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    );
-                  },
+                      ),
+                    ),
+                  ],
                 );
               },
             );

@@ -10,6 +10,7 @@ import '../../core/theme/app_accents.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_motion.dart';
 import '../../core/utils/haptics.dart';
+import '../../core/widgets/pressable.dart';
 import '../budgets/budgets_screen.dart';
 import '../calendar/calendar_screen.dart';
 import '../home/home_screen.dart';
@@ -26,9 +27,10 @@ import '../../state/providers.dart';
 
 /// Bottom navigation with a center-docked FAB opening the add-transaction sheet.
 ///
-/// Tapping a nav item animates to it via [PageView] (swipe between tabs is
-/// disabled so horizontal chart/list gestures never contend with page paging);
-/// external jumps (e.g. goal spotlight → Budgets) animate through the same path.
+/// Adjacent tab switches animate horizontally via [PageView], while
+/// non-adjacent jumps (distance > 1) jump the controller and cross-fade/glide
+/// the target page in directly without flashing intermediate tabs; external
+/// jumps (e.g. goal spotlight → Budgets) animate through the same path.
 class AppShell extends ConsumerStatefulWidget {
   const AppShell({super.key});
 
@@ -36,7 +38,8 @@ class AppShell extends ConsumerStatefulWidget {
   ConsumerState<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends ConsumerState<AppShell> {
+class _AppShellState extends ConsumerState<AppShell>
+    with SingleTickerProviderStateMixin {
   /// Timestamp of the last back press on the Home tab, for the
   /// double-press-to-exit guard.
   DateTime? _lastBackPress;
@@ -44,6 +47,24 @@ class _AppShellState extends ConsumerState<AppShell> {
   late Stream<SyncStateData?> _syncStateStream;
   late Stream<List<SyncConflict>> _conflictsStream;
   late Stream<List<SyncDeadLetter>> _deadLettersStream;
+
+  late final AnimationController _jumpCtrl = AnimationController(
+    vsync: this,
+    duration: AppMotion.normal,
+    value: 1.0,
+  )
+    ..addListener(() {
+      if (mounted) setState(() {});
+    })
+    ..addStatusListener((status) {
+      if (status == AnimationStatus.completed) {
+        _jumpFrom = null;
+        _jumpTo = null;
+      }
+    });
+  int? _jumpFrom;
+  int? _jumpTo;
+  int _jumpDir = 1;
 
   void _syncStreams(AppDatabase db) {
     if (identical(_streamDb, db)) return;
@@ -123,6 +144,7 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   @override
   void dispose() {
+    _jumpCtrl.dispose();
     _pageController.removeListener(_onPageScroll);
     _pageController.dispose();
     super.dispose();
@@ -132,11 +154,29 @@ class _AppShellState extends ConsumerState<AppShell> {
     if (!_pageController.hasClients) return;
     final current = _pageController.page?.round() ?? 0;
     if (current == index) return;
-    _pageController.animateToPage(
-      index,
-      duration: AppMotion.normal,
-      curve: AppMotion.enter,
-    );
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _jumpFrom = null;
+      _jumpTo = null;
+      _jumpCtrl.value = 1.0;
+      _pageController.jumpToPage(index);
+      return;
+    }
+    if ((index - current).abs() <= 1) {
+      _jumpFrom = null;
+      _jumpTo = null;
+      _jumpCtrl.value = 1.0;
+      _pageController.animateToPage(
+        index,
+        duration: AppMotion.normal,
+        curve: AppMotion.enter,
+      );
+      return;
+    }
+    _jumpFrom = current;
+    _jumpTo = index;
+    _jumpDir = index > current ? 1 : -1;
+    _pageController.jumpToPage(index);
+    _jumpCtrl.forward(from: 0);
   }
 
   void _openQuickAddMenu(BuildContext context) {
@@ -145,6 +185,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     showModalBottomSheet<void>(
       context: context,
       useSafeArea: true,
+      sheetAnimationStyle: AppMotion.sheetAnimationStyle,
       builder: (sheetCtx) => Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -205,6 +246,24 @@ class _AppShellState extends ConsumerState<AppShell> {
     // External tab jumps (quick actions, deep links) animate like taps.
     ref.listen<int>(tabIndexProvider, (_, next) => _goTo(next));
 
+    final pageView = PageView(
+      controller: _pageController,
+      physics: const NeverScrollableScrollPhysics(),
+      onPageChanged: (i) => ref.read(tabIndexProvider.notifier).go(i),
+      children: _screens,
+    );
+    final jumpDone = _jumpCtrl.value >= 1.0;
+    final jumpT = AppMotion.enter.transform(_jumpCtrl.value);
+    final body = Opacity(
+      opacity: jumpDone ? 1.0 : (0.25 + 0.75 * jumpT).clamp(0.0, 1.0),
+      child: FractionalTranslation(
+        translation: jumpDone
+            ? Offset.zero
+            : Offset(0.05 * _jumpDir * (1.0 - jumpT), 0),
+        child: pageView,
+      ),
+    );
+
     // Double-press back to exit: back on a non-home tab returns to Home
     // first; on Home, the first press warns and the second (within
     // 2 seconds) exits. Pushed routes and sheets pop normally — this
@@ -233,24 +292,22 @@ class _AppShellState extends ConsumerState<AppShell> {
         }
       },
       child: Scaffold(
-        body: PageView(
-          controller: _pageController,
-          physics: const NeverScrollableScrollPhysics(),
-          onPageChanged: (i) => ref.read(tabIndexProvider.notifier).go(i),
-          children: _screens,
-        ),
+        body: body,
         // The FAB opens the same modal bottom sheet as the Top up quick
         // action, so the animation and swipe-to-dismiss behave identically
         // no matter which entry point is used; long-press opens Quick Add.
-        floatingActionButton: GestureDetector(
-          onLongPress: () => _openQuickAddMenu(context),
-          child: FloatingActionButton(
-            tooltip: l10n.txAddTransaction,
-            onPressed: () {
-              Haptics.select();
-              showSnackSheet(context, (_) => const AddTransactionSheet());
-            },
-            child: const Icon(Icons.add, size: 28),
+        floatingActionButton: Pressable(
+          pressedScale: 0.92,
+          child: GestureDetector(
+            onLongPress: () => _openQuickAddMenu(context),
+            child: FloatingActionButton(
+              tooltip: l10n.txAddTransaction,
+              onPressed: () {
+                Haptics.select();
+                showSnackSheet(context, (_) => const AddTransactionSheet());
+              },
+              child: const Icon(Icons.add, size: 28),
+            ),
           ),
         ),
         floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
@@ -330,7 +387,21 @@ class _AppShellState extends ConsumerState<AppShell> {
     Color? badgeColor,
   }) {
     // 1 when this tab is the current page, fading to 0 one page away.
-    final t = (1 - (_page - index).abs()).clamp(0.0, 1.0);
+    // During a non-adjacent jump, cross-fade straight between source and
+    // destination tabs so intermediate icons never flash in passing.
+    final double t;
+    if (_jumpFrom != null && _jumpTo != null && _jumpCtrl.isAnimating) {
+      final curved = AppMotion.enter.transform(_jumpCtrl.value);
+      if (index == _jumpTo) {
+        t = curved;
+      } else if (index == _jumpFrom) {
+        t = 1.0 - curved;
+      } else {
+        t = 0.0;
+      }
+    } else {
+      t = (1 - (_page - index).abs()).clamp(0.0, 1.0);
+    }
     final scheme = Theme.of(context).colorScheme;
     final color = Color.lerp(
       scheme.onSurface.withValues(alpha: 0.5),

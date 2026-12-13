@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 
 import '../../../core/theme/app_accents.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/app_motion.dart';
 import '../../../core/utils/app_locale.dart';
 import '../../../core/utils/haptics.dart';
 
@@ -12,13 +13,14 @@ Future<DateTime?> showMonthYearPicker(
     BuildContext context, DateTime initial) {
   return showModalBottomSheet<DateTime>(
     context: context,
+    sheetAnimationStyle: AppMotion.sheetAnimationStyle,
     builder: (_) => MonthPicker(initial: initial),
   );
 }
 
 /// "< Oct 2026 >" — chevrons shift the month, tapping the label opens the
 /// month/year picker. Shared by the transaction history and wallet screens.
-class MonthSelector extends StatelessWidget {
+class MonthSelector extends StatefulWidget {
   const MonthSelector({
     super.key,
     required this.month,
@@ -31,32 +33,82 @@ class MonthSelector extends StatelessWidget {
   final VoidCallback onPick;
 
   @override
+  State<MonthSelector> createState() => _MonthSelectorState();
+}
+
+class _MonthSelectorState extends State<MonthSelector> {
+  int _slideDir = 1;
+
+  @override
+  void didUpdateWidget(covariant MonthSelector oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldKey = DateTime(oldWidget.month.year, oldWidget.month.month);
+    final newKey = DateTime(widget.month.year, widget.month.month);
+    if (newKey != oldKey) {
+      _slideDir = newKey.isAfter(oldKey) ? 1 : -1;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final disabled = MediaQuery.disableAnimationsOf(context);
+    final monthKey = DateTime(widget.month.year, widget.month.month);
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
         IconButton(
           onPressed: () {
             Haptics.select();
-            onShift(-1);
+            widget.onShift(-1);
           },
           icon: const Icon(Icons.chevron_left),
         ),
         GestureDetector(
+          behavior: HitTestBehavior.opaque,
           onTap: () {
             Haptics.select();
-            onPick();
+            widget.onPick();
           },
-          child: Text(
-            DateFormat('MMM yyyy', appLocaleCode).format(month),
-            style: const TextStyle(
-                fontWeight: FontWeight.w700, fontSize: 16),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 112),
+            child: ClipRect(
+              child: AnimatedSwitcher(
+                duration: disabled ? Duration.zero : AppMotion.normal,
+                layoutBuilder: (currentChild, previousChildren) => Stack(
+                  alignment: Alignment.center,
+                  children: [...previousChildren, ?currentChild],
+                ),
+                transitionBuilder: (child, animation) {
+                  final incoming = child.key == ValueKey(monthKey);
+                  final begin = incoming
+                      ? Offset(0.35 * _slideDir, 0)
+                      : Offset(-0.35 * _slideDir, 0);
+                  final curve = incoming ? AppMotion.enter : AppMotion.exit;
+                  final curved = animation.drive(CurveTween(curve: curve));
+                  return SlideTransition(
+                    position: curved.drive(
+                      Tween<Offset>(begin: begin, end: Offset.zero),
+                    ),
+                    child: FadeTransition(opacity: curved, child: child),
+                  );
+                },
+                child: Text(
+                  DateFormat('MMM yyyy', appLocaleCode).format(widget.month),
+                  key: ValueKey(monthKey),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 16,
+                  ),
+                ),
+              ),
+            ),
           ),
         ),
         IconButton(
           onPressed: () {
             Haptics.select();
-            onShift(1);
+            widget.onShift(1);
           },
           icon: const Icon(Icons.chevron_right),
         ),
@@ -77,10 +129,12 @@ class MonthPicker extends StatefulWidget {
 
 class _MonthPickerState extends State<MonthPicker> {
   late int _year = widget.initial.year;
+  int _yearDir = 1;
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final disabled = MediaQuery.disableAnimationsOf(context);
     final names = monthAbbreviations();
     final now = DateTime.now();
     return SafeArea(
@@ -104,20 +158,58 @@ class _MonthPickerState extends State<MonthPicker> {
                 IconButton(
                   onPressed: () {
                     Haptics.select();
-                    setState(() => _year--);
+                    setState(() {
+                      _yearDir = -1;
+                      _year--;
+                    });
                   },
                   icon: const Icon(Icons.chevron_left),
                 ),
-                Text(
-                  '$_year',
-                  style: const TextStyle(
-                      fontWeight: FontWeight.w700, fontSize: 18),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minWidth: 64),
+                  child: ClipRect(
+                    child: AnimatedSwitcher(
+                      duration: disabled ? Duration.zero : AppMotion.fast,
+                      layoutBuilder: (currentChild, previousChildren) => Stack(
+                        alignment: Alignment.center,
+                        children: [...previousChildren, ?currentChild],
+                      ),
+                      transitionBuilder: (child, animation) {
+                        final incoming = child.key == ValueKey(_year);
+                        final begin = incoming
+                            ? Offset(0.35 * _yearDir, 0)
+                            : Offset(-0.35 * _yearDir, 0);
+                        return SlideTransition(
+                          position: Tween<Offset>(
+                            begin: begin,
+                            end: Offset.zero,
+                          ).animate(animation),
+                          child: FadeTransition(
+                            opacity: animation,
+                            child: child,
+                          ),
+                        );
+                      },
+                      child: Text(
+                        '$_year',
+                        key: ValueKey(_year),
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 18,
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
                 IconButton(
                   onPressed: _year < now.year
                       ? () {
                           Haptics.select();
-                          setState(() => _year++);
+                          setState(() {
+                            _yearDir = 1;
+                            _year++;
+                          });
                         }
                       : null,
                   icon: const Icon(Icons.chevron_right),

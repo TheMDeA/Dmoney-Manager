@@ -6,6 +6,7 @@ import '../../core/services/app_prefs.dart';
 import '../../core/services/paylater_reminder_sync.dart';
 import '../../core/theme/app_accents.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_motion.dart';
 import '../../core/theme/app_text_styles.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/haptics.dart';
@@ -868,31 +869,67 @@ class _PaylaterDashboardScreenState
             ),
           ],
           const SizedBox(height: 10),
-          if (_planTab == 'active')
-            if (activePlans.isEmpty)
-              _plansEmptyBanner(
-                icon: completedPlans.isNotEmpty
-                    ? Icons.check_circle_outline
-                    : Icons.receipt_long_outlined,
-                message: completedPlans.isNotEmpty
-                    ? l10n.paylaterAllPaidOff
-                    : l10n.paylaterNoActivePlans,
-              )
-            else
-              for (final p in activePlans) ...[
-                _planCard(p, walletsById[p.walletId], allWallets, now, hidden),
-                const SizedBox(height: 8),
-              ]
-          else if (completedPlans.isEmpty)
-            _plansEmptyBanner(
-              icon: Icons.history_rounded,
-              message: l10n.paylaterNoCompletedPlans,
-            )
-          else
-            for (final p in completedPlans) ...[
-              _completedPlanCard(p, walletsById[p.walletId], hidden),
-              const SizedBox(height: 8),
-            ],
+          AnimatedSize(
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : AppMotion.normal,
+            curve: AppMotion.enter,
+            alignment: Alignment.topCenter,
+            child: AnimatedSwitcher(
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : AppMotion.normal,
+              switchInCurve: AppMotion.enter,
+              switchOutCurve: AppMotion.exit,
+              transitionBuilder: (child, animation) => FadeTransition(
+                opacity: animation,
+                child: SlideTransition(
+                  position: Tween<Offset>(
+                    begin: const Offset(0, 0.03),
+                    end: Offset.zero,
+                  ).animate(animation),
+                  child: child,
+                ),
+              ),
+              child: Column(
+                key: ValueKey('plans-$_planTab-$selectedWalletId'),
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (_planTab == 'active')
+                    if (activePlans.isEmpty)
+                      _plansEmptyBanner(
+                        icon: completedPlans.isNotEmpty
+                            ? Icons.check_circle_outline
+                            : Icons.receipt_long_outlined,
+                        message: completedPlans.isNotEmpty
+                            ? l10n.paylaterAllPaidOff
+                            : l10n.paylaterNoActivePlans,
+                      )
+                    else
+                      for (final p in activePlans) ...[
+                        _planCard(
+                          p,
+                          walletsById[p.walletId],
+                          allWallets,
+                          now,
+                          hidden,
+                        ),
+                        const SizedBox(height: 8),
+                      ]
+                  else if (completedPlans.isEmpty)
+                    _plansEmptyBanner(
+                      icon: Icons.history_rounded,
+                      message: l10n.paylaterNoCompletedPlans,
+                    )
+                  else
+                    for (final p in completedPlans) ...[
+                      _completedPlanCard(p, walletsById[p.walletId], hidden),
+                      const SizedBox(height: 8),
+                    ],
+                ],
+              ),
+            ),
+          ),
         ],
       ],
     );

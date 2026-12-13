@@ -108,6 +108,9 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
     final today = DateTime.now();
     final todayKey = DateTime(today.year, today.month, today.day);
 
+    final disabled = MediaQuery.disableAnimationsOf(context);
+    final switchDuration = disabled ? Duration.zero : AppMotion.normal;
+
     return Scaffold(
       body: AmbientGlow(
         child: Column(
@@ -117,7 +120,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
               title: l10n.calendarTitle,
               tabIndex: 2,
               action: AnimatedSwitcher(
-                duration: AppMotion.normal,
+                duration: switchDuration,
                 child: _isCurrentMonth
                     ? const SizedBox.shrink(key: ValueKey('no-today'))
                     : HeaderPillButton(
@@ -209,7 +212,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
                           _weekdayHeader(),
                           Expanded(
                             child: AnimatedSwitcher(
-                              duration: AppMotion.normal,
+                              duration: switchDuration,
                               layoutBuilder: (currentChild, previousChildren) =>
                                   Stack(
                                     children: [

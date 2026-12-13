@@ -1,12 +1,9 @@
-## [3.1.7] - 2026-12-12
+## [3.1.8] - 2026-12-13
 
-### Added
-- **Paylater Active / Completed tabs & provider filters**: installment plans are now split into `Active (N)` and `Completed (M)` tabs (sorted soonest-due first / newest-first), with provider filter chips when 2+ Paylater wallets exist and compact completed cards showing total paid instead of `Rp 0 left`.
-- **Upcoming bills forecast & urgency badges**: added a horizontal monthly **Upcoming bills** forecast strip (with a leading `Overdue` bucket), `Overdue` / `Due today` / `Due soon` pill badges on cards, and next-bill amounts on Paylater provider cards.
-- **Early payoff & multi-installment payments**: tapping **Pay installment** on plans with 2+ remaining installments opens a bottom sheet supporting `Pay 1 installment`, `Pay off all (N left)`, or a custom installment count stepper.
-- **Per-plan flexible terms**: added `0% promo` and `Custom monthly` installment overrides in Add Plan, Edit Plan, and Add Transaction sheets, plus a backdated **Start date** picker in Add Plan, with full English & Indonesian translations.
+### Changed
+- **Odometer hero balance & clean privacy flip**: upgraded `CountUpBalance` to per-digit vertical rolling (`tabularFigures`) so only changed digits animate, and toggling privacy mode flips straight to/from `••••••••` without flashing intermediate numbers.
+- **Smooth navigation & directional month transitions**: non-adjacent tab jumps in `AppShell` now cross-fade/glide directly to the target tab without flashing intermediate pages or nav icons; `MonthSelector`, `MonthPicker`, and `StatsScreen` now slide directionally on month/year shifts; and modal bottom sheets share `AppMotion.sheetAnimationStyle`.
+- **Tactile press physics & fluid form reflow**: interactive `GlassCard`s and the center `+` FAB now use `Pressable` spring feedback, and dynamic sections in `AddTransactionSheet` (autocomplete, Paylater tenor, custom tenor/monthly) and `PaylaterDashboardScreen` (`Active`/`Completed` tabs and provider filters) smoothly animate size and transitions while honoring reduced motion (`disableAnimations`).
 
 ### Fixed
-- **Overdue & cycle due accuracy**: `nextPaylaterDue` and `dueThisCycle` now use active installment plans' actual due dates so overdue installments surface ahead of future cycles on both the Paylater dashboard and Wallets summary card, and **Due this cycle** sums only overdue + current-month installments instead of full multi-month debt.
-- **Accurate Paylater reminders**: `syncPaylaterReminder` now resolves the next schedulable installment group via `paylaterReminderTarget` so notifications quote the upcoming cycle's bill rather than the wallet's entire remaining balance.
-- **No more phantom "Overpaid" balances on rated plans**: paying installments on rated/fee-bearing plans now splits principal (transferred to the Paylater wallet so full payoff settles to exact `Rp 0`) from interest/fees (booked as a `transferId`-linked `Paylater fee` expense on the payer wallet), while **Paid this month** (`paylaterRepayments`) includes those linked fees.
+- **Stats Opening & Ending balance alignment**: `StatsScreen`'s top **Balance** card now uses cash-basis non-Paylater wallets (`combinedBalance` + `watchCashKindTotals`) so **Ending balance** matches **Total balance** on Home and **Combined balance** on Wallets and `Opening + Overview Total == Ending` always holds, while the **Net worth** chart continues to show true net worth including Paylater debt.

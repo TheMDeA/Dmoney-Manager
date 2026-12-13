@@ -49,6 +49,7 @@ class _PressableState extends State<Pressable>
 
   @override
   Widget build(BuildContext context) {
+    if (MediaQuery.disableAnimationsOf(context)) return widget.child;
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
       onTapDown: _pressDown,
