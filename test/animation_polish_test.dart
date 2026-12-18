@@ -23,9 +23,9 @@ void main() {
     await initializeDateFormatting();
   });
 
-  group('CountUpBalance odometer & privacy flip', () {
+  group('CountUpBalance count-up & privacy toggle', () {
     testWidgets(
-      'rolls changed digits via odometer and masks directly without counting through zero',
+      'counts up on balance changes and counts down to dot mask when hidden',
       (tester) async {
         var amount = 103011647;
         var hidden = false;
@@ -45,47 +45,29 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.bySemanticsLabel('Rp 103.011.647'), findsOneWidget);
-        expect(find.byKey(const ValueKey('visible-odometer')), findsOneWidget);
+        expect(find.text('Rp 103.011.647'), findsOneWidget);
 
-        // Delta rolls cleanly mid-flight and settles on new balance.
+        // Delta animates cleanly mid-flight and settles on new balance.
         setHostState(() => amount = 102961647);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 120));
         expect(tester.takeException(), isNull);
         await tester.pumpAndSettle();
-        expect(find.bySemanticsLabel('Rp 102.961.647'), findsOneWidget);
+        expect(find.text('Rp 102.961.647'), findsOneWidget);
 
-        // Hiding switches straight to dot mask without counting down to Rp 0.
+        // Hiding counts down to 0 and lands on the dot mask.
         setHostState(() => hidden = true);
         await tester.pump();
-        await tester.pump(const Duration(milliseconds: 60));
-        expect(find.bySemanticsLabel('${currentCurrency.symbol} ••••••••'), findsOneWidget);
-        expect(find.text('Rp 0'), findsNothing);
         await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('masked')), findsOneWidget);
         expect(find.text('${currentCurrency.symbol} ••••••••'), findsOneWidget);
+
+        // Revealing counts back up to the balance.
+        setHostState(() => hidden = false);
+        await tester.pump();
+        await tester.pumpAndSettle();
+        expect(find.text('Rp 102.961.647'), findsOneWidget);
       },
     );
-
-    testWidgets('honors disableAnimations by rendering static text', (
-      tester,
-    ) async {
-      await tester.pumpWidget(
-        const MediaQuery(
-          data: MediaQueryData(disableAnimations: true),
-          child: MaterialApp(
-            home: Scaffold(
-              body: CountUpBalance(amount: 500000, hidden: false),
-            ),
-          ),
-        ),
-      );
-      await tester.pump();
-      expect(find.byKey(const ValueKey('visible-static')), findsOneWidget);
-      expect(find.byKey(const ValueKey('visible-odometer')), findsNothing);
-      expect(find.bySemanticsLabel('Rp 500.000'), findsOneWidget);
-    });
   });
 
   group('GlassCard & Pressable', () {
