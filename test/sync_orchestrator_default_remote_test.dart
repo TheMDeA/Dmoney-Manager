@@ -22,6 +22,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:dmoney_manager/core/services/app_prefs.dart';
+import 'package:dmoney_manager/core/services/encrypted_sync_remote.dart';
 import 'package:dmoney_manager/core/services/sync_devices.dart';
 import 'package:dmoney_manager/core/services/sync_orchestrator.dart';
 import 'package:dmoney_manager/core/services/sync_prefs.dart';
@@ -131,9 +132,11 @@ void main() {
     if (await root.exists()) await root.delete(recursive: true);
   });
 
-  test('an orchestrator built like main() builds the real remote', () {
+  test('an orchestrator built like main() builds the real encrypted remote', () {
     final orchestrator = SyncOrchestrator(db: db);
-    expect(orchestrator.remote, isA<SupabaseSyncRemote>());
+    final remote = orchestrator.remote;
+    expect(remote, isA<EncryptedSyncRemote>());
+    expect((remote as EncryptedSyncRemote).inner, isA<SupabaseSyncRemote>());
   });
 
   test('a remote that cannot be built cannot throw the cycle', () async {

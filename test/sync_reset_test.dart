@@ -78,61 +78,14 @@ void main() {
     return cats.firstWhere((c) => c.name == 'Food').id;
   }
 
-  test('wipe plan deletes children before parents', () {
+  test('wipe plan deletes sync_records, devices, and sync_prefs', () {
     final ops = SupabaseSyncRemote.wipeOperations();
     final deletes = <String>[
       for (final op in ops)
         if (op is WipeDeleteTable) op.table,
     ];
-    // Every table exactly once.
-    expect(deletes.toSet().length, deletes.length);
-    expect(deletes.length, 16);
-    // Foreign-key edges (child → parent): the child must be wiped
-    // before the parent it references.
-    const edges = <(String, String)>[
-      ('transaction_photos', 'transactions'),
-      ('transactions', 'wallets'),
-      ('transactions', 'categories'),
-      ('transactions', 'debts'),
-      ('transactions', 'debt_payments'),
-      ('transactions', 'recurring_transactions'),
-      ('transactions', 'installment_plans'),
-      ('category_keywords', 'categories'),
-      ('transaction_templates', 'categories'),
-      ('budgets', 'categories'),
-      ('recurring_transactions', 'wallets'),
-      ('recurring_transactions', 'categories'),
-      ('goal_deposits', 'goals'),
-      ('goal_deposits', 'wallets'),
-      ('debt_payments', 'debts'),
-      ('debt_payments', 'wallets'),
-      ('debts', 'wallets'),
-      ('installment_plans', 'wallets'),
-      ('wallets', 'accounts'),
-    ];
-    for (final (child, parent) in edges) {
-      expect(
-        deletes.indexOf(child),
-        lessThan(deletes.indexOf(parent)),
-        reason: '$child must be wiped before $parent',
-      );
-    }
-    // Self-references: the transfer link is cleared before the
-    // transactions DELETE, and categories deletes its children
-    // before the rest.
-    final clear = ops.whereType<WipeClearColumn>().toList();
-    expect(
-      clear.map((c) => '${c.table}.${c.column}'),
-      ['transactions.transfer_id'],
-    );
-    expect(
-      ops.indexWhere((op) => op is WipeClearColumn),
-      lessThan(deletes.indexOf('transactions')),
-    );
-    final categories = ops
-        .whereType<WipeDeleteTable>()
-        .firstWhere((d) => d.table == 'categories');
-    expect(categories.childrenFirst, isTrue);
+    expect(deletes, ['sync_records', 'devices', 'sync_prefs']);
+    expect(ops.whereType<WipeClearColumn>(), isEmpty);
   });
 
   test('reset wipes the server and re-uploads the local book', () async {

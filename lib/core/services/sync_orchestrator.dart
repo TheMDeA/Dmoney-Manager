@@ -1,10 +1,12 @@
 import 'dart:async';
 
 import 'package:dmoney_manager/core/services/app_prefs.dart';
+import 'package:dmoney_manager/core/services/encrypted_sync_remote.dart';
 import 'package:dmoney_manager/core/services/supabase_auth_service.dart';
 import 'package:dmoney_manager/core/services/sync_devices.dart';
 import 'package:dmoney_manager/core/services/sync_failure_mode.dart';
 import 'package:dmoney_manager/core/services/sync_initial_push.dart';
+import 'package:dmoney_manager/core/services/sync_key_manager.dart';
 import 'package:dmoney_manager/core/services/sync_photos.dart';
 import 'package:dmoney_manager/core/services/sync_prefs.dart';
 import 'package:dmoney_manager/core/services/sync_pull_service.dart';
@@ -85,7 +87,10 @@ class SyncOrchestrator {
     PhotoUploadGate? photoGate,
     String? Function()? currentUserId,
   }) : _remoteFactory =
-             remoteFactory ?? (() => remote ?? SupabaseSyncRemote()),
+             remoteFactory ??
+             (() =>
+                 remote ??
+                 EncryptedSyncRemote(inner: SupabaseSyncRemote())),
        _prefsService = prefsService,
        _deviceService = deviceService,
        _initialPushService = initialPushService,
@@ -97,8 +102,8 @@ class SyncOrchestrator {
 
   /// The remote for this cycle — built lazily through the factory
   /// so a failed Supabase init (no client yet) never crashes
-  /// construction. The default factory builds the real
-  /// [SupabaseSyncRemote]; tests pass a fake remote instead.
+  /// construction. The default factory builds an [EncryptedSyncRemote]
+  /// wrapping [SupabaseSyncRemote]; tests pass a fake remote instead.
   /// Only invoked once a cycle has confirmed a signed-in user.
   final SyncRemote Function() _remoteFactory;
   SyncRemote get remote => _remoteFactory();
@@ -232,6 +237,7 @@ class SyncOrchestrator {
       await AppPrefs.setSyncInitialPushSeeded(false);
       await AppPrefs.setSyncInitialPushTotal(null);
       await AppPrefs.setSyncPrefsUpdatedAt(null);
+      await SyncKeyManager.instance.clearLocalCache(lastOwner);
     }
     if (lastOwner != ownerId) {
       await AppPrefs.setSyncLastOwnerId(ownerId);

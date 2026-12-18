@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:cryptography_flutter/cryptography_flutter.dart';
 import 'package:dmoney_manager/l10n/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -18,6 +19,11 @@ import 'state/providers.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  try {
+    FlutterCryptography.enable();
+  } catch (_) {
+    // Pure-Dart cryptography fallback remains active on unsupported platforms.
+  }
   await AppPrefs.init();
   // Date symbols for supported locales (needed by DateFormat with an explicit
   // locale, e.g. weekday names in the goal detail screen). Without this,

@@ -207,11 +207,19 @@ class SupabaseSyncRemote implements SyncRemote, KeysetSyncRemote {
   static const _defaultRequestTimeout = Duration(seconds: 30);
   final Duration _requestTimeout;
 
+  /// Unified encrypted envelope table in Supabase (`0001_init.sql`).
+  static const recordsTable = 'sync_records';
+
   @override
   Future<void> upsert(String table, List<Map<String, dynamic>> rows) {
     if (rows.isEmpty) return Future.value();
+    final tagged = [
+      for (final r in rows) {'table_name': table, ...r},
+    ];
     return _guard<void>(
-      () => _client.from(table).upsert(rows, onConflict: 'sync_id'),
+      () => _client
+          .from(recordsTable)
+          .upsert(tagged, onConflict: 'table_name,sync_id'),
     );
   }
 
@@ -225,15 +233,14 @@ class SupabaseSyncRemote implements SyncRemote, KeysetSyncRemote {
     if (syncIds.isEmpty) return Future.value();
     final stamp = deletedAt.toUtc().toIso8601String();
     // UPDATE (never UPSERT): Postgres validates NOT NULL columns on
-    // the INSERT tuple before checking ON CONFLICT, so a partial
-    // upsert with only sync_id/deleted_at/owner_id fails 23502 even
-    // when the row exists. UPDATE is scoped by RLS (auth.uid() =
-    // owner_id), bumps server_updated_at via the BEFORE UPDATE
-    // trigger, and is a safe no-op if the row is already gone.
+    // the INSERT tuple before checking ON CONFLICT. UPDATE is scoped
+    // by RLS (auth.uid() = owner_id), bumps server_updated_at via the
+    // BEFORE UPDATE trigger, and is a safe no-op if the row is gone.
     return _guard<void>(
       () => _client
-          .from(table)
+          .from(recordsTable)
           .update({'deleted_at': stamp})
+          .eq('table_name', table)
           .inFilter('sync_id', syncIds),
     );
   }
@@ -250,7 +257,7 @@ class SupabaseSyncRemote implements SyncRemote, KeysetSyncRemote {
     // transform builder it extends, and order() appends, so the
     // two order() calls compose into one `order` parameter.
     // `order` defaults to descending — ascending must be explicit.
-    var query = _client.from(table).select();
+    var query = _client.from(recordsTable).select().eq('table_name', table);
     if (updatedAfter != null) {
       query = query.gt('server_updated_at', updatedAfter);
     }
@@ -270,7 +277,7 @@ class SupabaseSyncRemote implements SyncRemote, KeysetSyncRemote {
     String? afterSyncId,
     required int limit,
   }) async {
-    var query = _client.from(table).select();
+    var query = _client.from(recordsTable).select().eq('table_name', table);
     if (afterUpdatedAt != null) {
       final ts = DateTime.tryParse(afterUpdatedAt)?.toUtc().toIso8601String() ??
           afterUpdatedAt;
@@ -296,15 +303,18 @@ class SupabaseSyncRemote implements SyncRemote, KeysetSyncRemote {
 
   @override
   Future<void> uploadPhoto(String key, File file) {
-    // The Storage client reads the file itself (one in-memory copy)
-    // and derives the content type from the extension when
-    // fileOptions.contentType is left null. upsert: true so a retry
-    // after a partial failure overwrites instead of 409-ing.
+    // Uploaded bytes are AES-256-GCM ciphertext (see EncryptedSyncRemote),
+    // so contentType is application/octet-stream to match the receipts
+    // bucket allowlist. upsert: true so a retry after a partial failure
+    // overwrites instead of 409-ing.
     return _guard<void>(
       () => _client.storage.from('receipts').upload(
         key,
         file,
-        fileOptions: const FileOptions(upsert: true),
+        fileOptions: const FileOptions(
+          upsert: true,
+          contentType: 'application/octet-stream',
+        ),
       ),
     );
   }
@@ -327,8 +337,9 @@ class SupabaseSyncRemote implements SyncRemote, KeysetSyncRemote {
   Future<Map<String, dynamic>?> fetchRow(String table, String syncId) async {
     final data = await _guard(
       () => _client
-          .from(table)
+          .from(recordsTable)
           .select()
+          .eq('table_name', table)
           .eq('sync_id', syncId)
           .maybeSingle(),
     );
@@ -344,8 +355,9 @@ class SupabaseSyncRemote implements SyncRemote, KeysetSyncRemote {
     // — the preview shows what will actually arrive.
     final res = await _guard(
       () => _client
-          .from(table)
+          .from(recordsTable)
           .select('sync_id')
+          .eq('table_name', table)
           .isFilter('deleted_at', null)
           .limit(0)
           .count(CountOption.exact),
@@ -391,31 +403,11 @@ class SupabaseSyncRemote implements SyncRemote, KeysetSyncRemote {
     );
   }
 
-  /// The server wipe, as a pure plan (no network): the operations
-  /// in the order they must run. Child-first, so no DELETE ever
-  /// trips a foreign key — `transaction_photos` before
-  /// `transactions`, `transactions` before every table it
-  /// references, `categories` after every table that references a
-  /// category, `wallets` before `accounts`. The transfer link is
-  /// cleared before the `transactions` DELETE (see
-  /// [WipeClearColumn]), and `categories` deletes its children
-  /// first (see [WipeDeleteTable.childrenFirst]).
+  /// The server wipe, as a pure plan (no network): all 14 synced app
+  /// tables live inside `sync_records` with no server-side foreign keys,
+  /// so wiping is just three owner-scoped deletes.
   static List<ServerWipeOperation> wipeOperations() => const [
-    WipeClearColumn('transactions', 'transfer_id'),
-    WipeDeleteTable('transaction_photos', 'sync_id'),
-    WipeDeleteTable('transactions', 'sync_id'),
-    WipeDeleteTable('category_keywords', 'sync_id'),
-    WipeDeleteTable('transaction_templates', 'sync_id'),
-    WipeDeleteTable('budgets', 'sync_id'),
-    WipeDeleteTable('recurring_transactions', 'sync_id'),
-    WipeDeleteTable('goal_deposits', 'sync_id'),
-    WipeDeleteTable('debt_payments', 'sync_id'),
-    WipeDeleteTable('debts', 'sync_id'),
-    WipeDeleteTable('installment_plans', 'sync_id'),
-    WipeDeleteTable('categories', 'sync_id', childrenFirst: true),
-    WipeDeleteTable('goals', 'sync_id'),
-    WipeDeleteTable('wallets', 'sync_id'),
-    WipeDeleteTable('accounts', 'sync_id'),
+    WipeDeleteTable(recordsTable, 'sync_id'),
     WipeDeleteTable('devices', 'device_id'),
     WipeDeleteTable('sync_prefs', 'owner_id'),
   ];

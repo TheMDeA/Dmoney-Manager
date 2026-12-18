@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'drive_backup_service.dart';
 import 'supabase_config.dart';
+import 'sync_key_manager.dart';
 
 /// Thrown when a Supabase sign-in fails.
 class SupabaseAuthException implements Exception {
@@ -25,6 +26,9 @@ class SupabaseAuthException implements Exception {
 /// Google provider is configured with — so the token Supabase
 /// receives is one it accepts.
 class SupabaseAuthService {
+  static const _driveAppDataScope =
+      'https://www.googleapis.com/auth/drive.appdata';
+
   static Future<void>? _initFuture;
 
   /// One-time SDK setup: Google sign-in + Supabase client. Also
@@ -99,9 +103,12 @@ class SupabaseAuthService {
   static Stream<AuthState> get onAuthStateChange =>
       _client.auth.onAuthStateChange;
 
-  /// Interactive Google sign-in, then hands the ID token to Supabase.
-  /// Throws [SupabaseAuthException] when Google returns no ID token
-  /// or Supabase rejects the sign-in.
+  /// Interactive Google sign-in, then hands the ID token to Supabase
+  /// and fetches (or creates) the user's 256-bit sync encryption key
+  /// in Google Drive's hidden `appDataFolder`.
+  ///
+  /// Throws [SupabaseAuthException] when Google returns no ID token,
+  /// Supabase rejects the sign-in, or Drive key setup fails.
   static Future<void> signInWithGoogle() async {
     await init();
     final account = await GoogleSignIn.instance.authenticate();
@@ -111,16 +118,46 @@ class SupabaseAuthService {
         'Google sign-in did not return an ID token.',
       );
     }
-    await _client.auth.signInWithIdToken(
+    final response = await _client.auth.signInWithIdToken(
       provider: OAuthProvider.google,
       idToken: idToken,
     );
+    final userId = response.user?.id ?? currentUserId;
+    if (userId == null) {
+      throw SupabaseAuthException(
+        'Supabase sign-in succeeded without a user id.',
+      );
+    }
+    try {
+      // Request Drive appDataFolder scope on the exact same Google account
+      // so the encryption key is fetched/created immediately and cached in
+      // OS secure storage for silent background syncs.
+      await account.authorizationClient.authorizeScopes(
+        const [_driveAppDataScope],
+      );
+      await SyncKeyManager.instance.getOrCreateKey(
+        userId,
+        account: account,
+        promptIfNecessary: true,
+      );
+    } catch (e) {
+      // Avoid leaving the user signed into Supabase without their encryption key.
+      try {
+        await _client.auth.signOut();
+      } catch (_) {}
+      throw SupabaseAuthException(
+        'Could not set up encrypted sync key in Google Drive: $e',
+      );
+    }
   }
 
-  /// Explicit sign-out from both Supabase and Google.
+  /// Explicit sign-out from both Supabase and Google, clearing the
+  /// locally cached sync encryption key.
   static Future<void> signOut() async {
     await init();
+    final ownerId = currentUserId;
     await _client.auth.signOut();
     await GoogleSignIn.instance.signOut();
+    await SyncKeyManager.instance.clearLocalCache(ownerId);
   }
 }

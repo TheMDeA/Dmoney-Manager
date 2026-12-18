@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:dmoney_manager/l10n/app_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/services/encrypted_sync_remote.dart';
 import '../../core/services/sync_photos.dart';
 import '../../core/services/sync_remote.dart';
 import '../../core/theme/app_colors.dart';
@@ -199,7 +200,7 @@ class _PhotoImageState extends State<_PhotoImage> {
     try {
       final service = SyncPhotoService(
         db: widget.db,
-        remote: SupabaseSyncRemote(),
+        remote: EncryptedSyncRemote(inner: SupabaseSyncRemote()),
       );
       return await service.ensureLocalFile(widget.photo);
     } catch (_) {

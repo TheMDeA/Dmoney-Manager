@@ -5,6 +5,7 @@ import '../../core/widgets/app_page_route.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/services/app_prefs.dart';
+import '../../core/services/encrypted_sync_remote.dart';
 import '../../core/services/supabase_auth_service.dart';
 import '../../core/services/sync_photos.dart';
 import '../../core/services/sync_remote.dart';
@@ -690,7 +691,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       }
       final service = SyncPhotoService(
         db: db,
-        remote: SupabaseSyncRemote(),
+        remote: EncryptedSyncRemote(inner: SupabaseSyncRemote()),
       );
       final result = await service.downloadMissingPhotos();
       if (!context.mounted) return;

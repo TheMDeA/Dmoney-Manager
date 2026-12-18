@@ -131,7 +131,8 @@ void main() {
     expect(httpClient.requests, hasLength(1));
     final req = httpClient.requests.single;
     expect(req.method, 'PATCH');
-    expect(req.url.path, endsWith('/transactions'));
+    expect(req.url.path, endsWith('/sync_records'));
+    expect(req.url.queryParameters['table_name'], 'eq.transactions');
     expect(req.url.queryParameters['sync_id'], 'in.("tx-1","tx-2")');
     final payload = jsonDecode(req.body) as Map<String, dynamic>;
     expect(payload.keys, ['deleted_at']);
@@ -162,8 +163,9 @@ void main() {
     );
     expect(prefsDelete.url.queryParameters['owner_id'], 'not.is.null');
     expect(prefsDelete.url.queryParameters['select'], 'owner_id');
+    expect(result.deletedRows['sync_records'], 1);
+    expect(result.deletedRows['devices'], 1);
     expect(result.deletedRows['sync_prefs'], 1);
-    expect(result.deletedRows['categories'], 2); // children + parents
   });
 
   test('PostgREST PGRST301 and Postgres 42501 are fatal authExpired errors',
