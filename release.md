@@ -1,9 +1,8 @@
-## [3.1.8] - 2026-12-13
+## [3.2.0] - 2026-12-18
+
+### Security
+- **Automatic End-to-End Encrypted Supabase Sync**: all 14 synced financial tables and receipt photos are now automatically encrypted client-side with **AES-256-GCM** (with per-write random 96-bit nonces and AAD bound to `owner_id`, table, and `sync_id` / Storage object key) before leaving the device, using hardware-accelerated `cryptography_flutter` on Android/iOS.
+- **Zero-friction split-trust key management**: the 256-bit Data Encryption Key (DEK) is stored in Google Drive's hidden `appDataFolder` (`dmoney-sync-key.json`) — never in Supabase — and cached locally in OS secure storage (`flutter_secure_storage`) for silent offline/background syncs, with automatic race resolution across devices and local key cache cleanup on sign-out or account switch.
 
 ### Changed
-- **Odometer hero balance & clean privacy flip**: upgraded `CountUpBalance` to per-digit vertical rolling (`tabularFigures`) so only changed digits animate, and toggling privacy mode flips straight to/from `••••••••` without flashing intermediate numbers.
-- **Smooth navigation & directional month transitions**: non-adjacent tab jumps in `AppShell` now cross-fade/glide directly to the target tab without flashing intermediate pages or nav icons; `MonthSelector`, `MonthPicker`, and `StatsScreen` now slide directionally on month/year shifts; and modal bottom sheets share `AppMotion.sheetAnimationStyle`.
-- **Tactile press physics & fluid form reflow**: interactive `GlassCard`s and the center `+` FAB now use `Pressable` spring feedback, and dynamic sections in `AddTransactionSheet` (autocomplete, Paylater tenor, custom tenor/monthly) and `PaylaterDashboardScreen` (`Active`/`Completed` tabs and provider filters) smoothly animate size and transitions while honoring reduced motion (`disableAnimations`).
-
-### Fixed
-- **Stats Opening & Ending balance alignment**: `StatsScreen`'s top **Balance** card now uses cash-basis non-Paylater wallets (`combinedBalance` + `watchCashKindTotals`) so **Ending balance** matches **Total balance** on Home and **Combined balance** on Wallets and `Opening + Overview Total == Ending` always holds, while the **Net worth** chart continues to show true net worth including Paylater debt.
+- **Unified encrypted Supabase schema**: replaced the 4 legacy SQL migrations with a single hardened `supabase/migrations/0001_init.sql` containing `sync_records`, `devices`, `sync_prefs`, and the `receipts` Storage bucket restricted to `application/octet-stream` (10 MiB max).
