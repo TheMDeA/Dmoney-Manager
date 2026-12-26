@@ -239,7 +239,7 @@ void main() {
     );
 
     testWidgets(
-      'tapping a category in StatsScreen opens TransactionsScreen filtered by that category',
+      'single-tap highlights and double-tap opens category-filtered TransactionsScreen',
       (tester) async {
         final now = DateTime.now();
         final accountId = await db
@@ -289,13 +289,19 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Scroll to the category legend row and tap it.
-        final categoryFinder = find.text(foodCat.name).first;
+        // Single-tap highlights the slice without navigating away.
+        final categoryFinder = find.text(foodCat.name).last;
         await tester.ensureVisible(categoryFinder);
         await tester.tap(categoryFinder);
         await tester.pumpAndSettle();
+        expect(find.byType(TransactionsScreen), findsNothing);
 
-        // TransactionsScreen opened, filtered to foodCat only.
+        // Double-tap opens TransactionsScreen filtered to foodCat only.
+        await tester.tap(categoryFinder);
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.tap(categoryFinder);
+        await tester.pumpAndSettle();
+
         expect(find.byType(TransactionsScreen), findsOneWidget);
         expect(find.text('Nasi padang'), findsOneWidget);
         expect(find.text('Bus ticket'), findsNothing);

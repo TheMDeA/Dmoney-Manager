@@ -944,42 +944,44 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
                   duration: _animDuration,
                   curve: _animCurve,
                 ),
-                // Center readout: total, or the tapped slice. The amount
-                // shrinks to fit the hole instead of spilling onto the ring.
-                SizedBox(
-                  width: 112, // hole diameter (2 x 58) minus breathing room
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        touched?.name ?? l10n.statsTotal,
-                        style: TextStyle(
-                          color: context.textMuted,
-                          fontSize: 12,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          hidden
-                              ? maskMoneyText(
-                                  formatMoney(touched?.amount ?? total),
-                                )
-                              : formatMoney(touched?.amount ?? total),
-                          style: AppTextStyles.amount(size: 18),
-                        ),
-                      ),
-                      if (touched != null)
+                // Center readout: total, or the tapped slice. Constrained well
+                // inside the hole diameter (2 x 58 = 116) for clean margin.
+                IgnorePointer(
+                  child: SizedBox(
+                    width: 98,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
                         Text(
-                          '${(touched.amount / total * 100).toStringAsFixed(0)}%',
+                          touched?.name ?? l10n.statsTotal,
                           style: TextStyle(
-                            color: context.accent,
+                            color: context.textMuted,
                             fontSize: 12,
-                            fontWeight: FontWeight.w600,
                           ),
                         ),
-                    ],
+                        const SizedBox(height: 2),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            hidden
+                                ? maskMoneyText(
+                                    formatMoney(touched?.amount ?? total),
+                                  )
+                                : formatMoney(touched?.amount ?? total),
+                            style: AppTextStyles.amount(size: 18),
+                          ),
+                        ),
+                        if (touched != null)
+                          Text(
+                            '${(touched.amount / total * 100).toStringAsFixed(0)}%',
+                            style: TextStyle(
+                              color: context.accent,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
               ],
@@ -995,6 +997,12 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
               selected: _touchedDonutIndex == i,
               hidden: hidden,
               onTap: () {
+                Haptics.select();
+                setState(() {
+                  _touchedDonutIndex = _touchedDonutIndex == i ? -1 : i;
+                });
+              },
+              onDoubleTap: () {
                 Haptics.select();
                 final s = slices[i];
                 if (s.categoryId != null) {
@@ -1028,9 +1036,11 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
     required bool selected,
     required bool hidden,
     required VoidCallback onTap,
+    VoidCallback? onDoubleTap,
   }) {
     return InkWell(
       onTap: onTap,
+      onDoubleTap: onDoubleTap,
       borderRadius: BorderRadius.circular(8),
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
@@ -1056,8 +1066,6 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
               '${(amount / total * 100).toStringAsFixed(0)}%  ${hidden ? maskMoneyText(formatMoney(amount)) : formatMoney(amount)}',
               style: AppTextStyles.amount(size: 13),
             ),
-            const SizedBox(width: 2),
-            Icon(Icons.chevron_right, size: 16, color: context.textMuted),
           ],
         ),
       ),

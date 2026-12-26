@@ -304,6 +304,13 @@ class _StructureScreenState extends ConsumerState<StructureScreen> {
                   i == stats.length - 1,
                   hidden,
                   l10n,
+                  selected: _touched == i,
+                  onTap: () {
+                    Haptics.select();
+                    setState(() {
+                      _touched = _touched == i ? -1 : i;
+                    });
+                  },
                 ),
               ),
         ],
@@ -347,7 +354,9 @@ class _StructureScreenState extends ConsumerState<StructureScreen> {
         _Callout(
           midRadians: midDeg * math.pi / 180,
           outerR: _hole + (_touched == i ? _ringTouched : _ringBase),
-          color: slices[i].color,
+          color: _touched >= 0 && _touched != i
+              ? slices[i].color.withValues(alpha: 0.35)
+              : slices[i].color,
           label: formatPercent(share * 100),
         ),
       );
@@ -370,23 +379,22 @@ class _StructureScreenState extends ConsumerState<StructureScreen> {
                   startDegreeOffset: -90,
                   pieTouchData: PieTouchData(
                     touchCallback: (event, response) {
-                      setState(() {
-                        if (event is FlTapUpEvent &&
-                            response?.touchedSection != null) {
-                          final i =
-                              response!.touchedSection!.touchedSectionIndex;
-                          _touched = _touched == i ? -1 : i;
-                        } else if (event is FlTapUpEvent) {
-                          _touched = -1;
-                        }
-                      });
+                      if (event is! FlTapUpEvent) return;
+                      final idx =
+                          response?.touchedSection?.touchedSectionIndex ?? -1;
+                      final next = idx >= 0 ? (_touched == idx ? -1 : idx) : -1;
+                      if (next == _touched) return;
+                      Haptics.select();
+                      setState(() => _touched = next);
                     },
                   ),
                   sections: [
                     for (var i = 0; i < slices.length; i++)
                       PieChartSectionData(
                         value: slices[i].amount.toDouble(),
-                        color: slices[i].color,
+                        color: _touched >= 0 && _touched != i
+                            ? slices[i].color.withValues(alpha: 0.32)
+                            : slices[i].color,
                         radius: _touched == i ? _ringTouched : _ringBase,
                         title: '',
                       ),
@@ -397,36 +405,49 @@ class _StructureScreenState extends ConsumerState<StructureScreen> {
               ),
             ),
             Positioned.fill(
-              child: CustomPaint(painter: _CalloutPainter(callouts: callouts)),
+              child: IgnorePointer(
+                child: CustomPaint(painter: _CalloutPainter(callouts: callouts)),
+              ),
             ),
-            // Center readout: total, or the tapped slice.
-            Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  touched?.name ??
-                      (_isIncome ? l10n.statsIncome : l10n.statsExpense),
-                  style: TextStyle(color: context.textMuted, fontSize: 12),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  touched != null
-                      ? (_isIncome
-                            ? m(touched.amount)
-                            : '-${m(touched.amount)}')
-                      : signedTotal,
-                  style: AppTextStyles.amount(size: 20),
-                ),
-                if (touched != null)
-                  Text(
-                    formatPercent(touched.amount / total * 100),
-                    style: TextStyle(
-                      color: context.accent,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
+            // Center readout: total, or the tapped slice. Constrained well
+            // inside the hole diameter (2 * 64 = 128) for clean margin.
+            IgnorePointer(
+              child: SizedBox(
+                width: 106,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      touched?.name ??
+                          (_isIncome ? l10n.statsIncome : l10n.statsExpense),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: context.textMuted, fontSize: 12),
                     ),
-                  ),
-              ],
+                    const SizedBox(height: 2),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        touched != null
+                            ? (_isIncome
+                                  ? m(touched.amount)
+                                  : '-${m(touched.amount)}')
+                            : signedTotal,
+                        style: AppTextStyles.amount(size: 20),
+                      ),
+                    ),
+                    if (touched != null)
+                      Text(
+                        formatPercent(touched.amount / total * 100),
+                        style: TextStyle(
+                          color: context.accent,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
             ),
           ],
         ),
@@ -440,20 +461,31 @@ class _StructureScreenState extends ConsumerState<StructureScreen> {
     int total,
     bool last,
     bool hidden,
-    AppLocalizations l10n,
-  ) {
+    AppLocalizations l10n, {
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
     String m(int v) => hidden ? maskMoneyText(formatMoney(v)) : formatMoney(v);
     final color = c != null ? colorFromHex(c.colorHex) : Colors.grey;
     final pct = total == 0 ? 0.0 : s.total / total * 100;
     return Column(
       children: [
         InkWell(
-          onTap: () {
+          onTap: onTap,
+          onDoubleTap: () {
             Haptics.select();
             _openCategory(s, c, l10n);
           },
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+          borderRadius: BorderRadius.circular(12),
+          child: AnimatedContainer(
+            duration: AppMotion.fast,
+            decoration: BoxDecoration(
+              color: selected
+                  ? context.accent.withValues(alpha: 0.10)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
             child: Row(
               children: [
                 Container(
