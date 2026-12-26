@@ -542,6 +542,78 @@ abstract class AppLocalizations {
   /// **'This year'**
   String get statsThisYear;
 
+  /// No description provided for @statsAverages.
+  ///
+  /// In en, this message translates to:
+  /// **'Averages'**
+  String get statsAverages;
+
+  /// No description provided for @statsPerDayShort.
+  ///
+  /// In en, this message translates to:
+  /// **'/ day'**
+  String get statsPerDayShort;
+
+  /// No description provided for @statsPerMonthShort.
+  ///
+  /// In en, this message translates to:
+  /// **'/ mo'**
+  String get statsPerMonthShort;
+
+  /// No description provided for @statsPerYearShort.
+  ///
+  /// In en, this message translates to:
+  /// **'/ yr'**
+  String get statsPerYearShort;
+
+  /// No description provided for @statsAvgIncome.
+  ///
+  /// In en, this message translates to:
+  /// **'Avg. income'**
+  String get statsAvgIncome;
+
+  /// No description provided for @statsAvgExpense.
+  ///
+  /// In en, this message translates to:
+  /// **'Avg. expense'**
+  String get statsAvgExpense;
+
+  /// No description provided for @statsAvgNet.
+  ///
+  /// In en, this message translates to:
+  /// **'Avg. net'**
+  String get statsAvgNet;
+
+  /// No description provided for @statsSavingsRate.
+  ///
+  /// In en, this message translates to:
+  /// **'Savings rate'**
+  String get statsSavingsRate;
+
+  /// No description provided for @statsAvgPerTx.
+  ///
+  /// In en, this message translates to:
+  /// **'Avg. {amount} / tx'**
+  String statsAvgPerTx(Object amount);
+
+  /// No description provided for @statsYearlySummary.
+  ///
+  /// In en, this message translates to:
+  /// **'Yearly summary'**
+  String get statsYearlySummary;
+
+  /// No description provided for @statsYearlyAverage.
+  ///
+  /// In en, this message translates to:
+  /// **'Yearly average'**
+  String get statsYearlyAverage;
+
+  /// No description provided for @statsYearlyEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Yearly summaries will appear once transactions are recorded.'**
+  String get statsYearlyEmpty;
+
   /// No description provided for @homeChooseFromGallery.
   ///
   /// In en, this message translates to:

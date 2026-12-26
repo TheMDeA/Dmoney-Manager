@@ -265,6 +265,45 @@ class AppLocalizationsId extends AppLocalizations {
   String get statsThisYear => 'Tahun ini';
 
   @override
+  String get statsAverages => 'Rata-rata';
+
+  @override
+  String get statsPerDayShort => '/ hari';
+
+  @override
+  String get statsPerMonthShort => '/ bln';
+
+  @override
+  String get statsPerYearShort => '/ thn';
+
+  @override
+  String get statsAvgIncome => 'Rata-rata pemasukan';
+
+  @override
+  String get statsAvgExpense => 'Rata-rata pengeluaran';
+
+  @override
+  String get statsAvgNet => 'Rata-rata bersih';
+
+  @override
+  String get statsSavingsRate => 'Rasio tabungan';
+
+  @override
+  String statsAvgPerTx(Object amount) {
+    return 'Rata-rata $amount / trx';
+  }
+
+  @override
+  String get statsYearlySummary => 'Ringkasan tahunan';
+
+  @override
+  String get statsYearlyAverage => 'Rata-rata tahunan';
+
+  @override
+  String get statsYearlyEmpty =>
+      'Ringkasan tahunan akan muncul setelah transaksi dicatat.';
+
+  @override
   String get homeChooseFromGallery => 'Pilih dari galeri';
 
   @override

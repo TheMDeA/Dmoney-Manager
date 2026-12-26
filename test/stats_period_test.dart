@@ -11,6 +11,7 @@ import 'package:dmoney_manager/core/utils/stats_period.dart';
 import 'package:dmoney_manager/data/database/app_database.dart';
 import 'package:dmoney_manager/features/stats/stats_screen.dart';
 import 'package:dmoney_manager/features/stats/widgets/stats_period_picker.dart';
+import 'package:dmoney_manager/features/stats/widgets/stats_summary_cards.dart';
 import 'package:dmoney_manager/features/transactions/transactions_screen.dart';
 import 'package:dmoney_manager/l10n/app_localizations.dart';
 import 'package:dmoney_manager/state/providers.dart';
@@ -162,9 +163,9 @@ void main() {
         expect(find.text('All transactions'), findsOneWidget);
         expect(find.text('Rp 1.000.000'), findsOneWidget); // Opening balance
         expect(find.text('Rp 1.400.000'), findsNWidgets(2)); // Ending balance + Net worth
-        expect(find.text('Rp 500.000'), findsOneWidget); // Overview Income
-        expect(find.text('-Rp 100.000'), findsOneWidget); // Overview Expense
-        expect(find.text('Rp 400.000'), findsOneWidget); // Overview Total
+        expect(find.text('Rp 500.000'), findsWidgets); // Overview Income
+        expect(find.text('-Rp 100.000'), findsWidgets); // Overview Expense + Yearly
+        expect(find.text('Rp 400.000'), findsWidgets); // Overview Total
 
         await tester.pumpWidget(const SizedBox());
         await tester.pump(const Duration(milliseconds: 100));
@@ -311,6 +312,130 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Nasi padang'), findsOneWidget);
         expect(find.text('Bus ticket'), findsOneWidget);
+
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(milliseconds: 100));
+      },
+    );
+
+    test('computeStatsAverages calculates daily/monthly/yearly averages and savings rate', () {
+      final res = computeStatsAverages(
+        period: StatsPeriod.all(),
+        income: 240000000,
+        expense: 180000000,
+        metrics: (
+          txCount: 600,
+          expenseCount: 500,
+          firstDate: DateTime(2025, 1, 1),
+          lastDate: DateTime(2026, 12, 31),
+        ),
+        unit: StatsAverageUnit.year,
+        now: DateTime(2026, 12, 31),
+      );
+      expect(res.savingsRatePct, closeTo(25.0, 0.01));
+      expect(res.avgExpensePerTx, 360000);
+      expect(res.txCount, 600);
+      // 730 days / 365.25 ≈ 1.9986 years -> ~120M/yr income, ~90M/yr expense
+      expect(res.avgIncome, closeTo(120000000, 200000));
+      expect(res.avgExpense, closeTo(90000000, 200000));
+    });
+
+    testWidgets(
+      'StatsScreen renders Averages & Savings Rate and Yearly Summary cards',
+      (tester) async {
+        final now = DateTime.now();
+        final accountId = await db
+            .into(db.accounts)
+            .insert(AccountsCompanion.insert(name: 'Personal', kind: 'personal'));
+        final walletId = await db.createWallet(
+          accountId: accountId,
+          name: 'Bank',
+          kind: 'bank',
+          initialAmount: 0,
+        );
+        final cats = await db.select(db.categories).get();
+        final expenseCat = cats.firstWhere((c) => c.kind == 'expense');
+        final incomeCat = cats.firstWhere((c) => c.kind == 'income');
+
+        // Current year: +1,000,000 income, -250,000 expense (75.0% savings rate)
+        await db.addTransaction(
+          TransactionsCompanion.insert(
+            walletId: walletId,
+            categoryId: incomeCat.id,
+            kind: 'income',
+            amount: 1000000,
+            date: DateTime(now.year, now.month, 1, 10),
+          ),
+        );
+        await db.addTransaction(
+          TransactionsCompanion.insert(
+            walletId: walletId,
+            categoryId: expenseCat.id,
+            kind: 'expense',
+            amount: 250000,
+            date: DateTime(now.year, now.month, 1, 12),
+          ),
+        );
+        // Previous year: +2,000,000 income, -500,000 expense
+        await db.addTransaction(
+          TransactionsCompanion.insert(
+            walletId: walletId,
+            categoryId: incomeCat.id,
+            kind: 'income',
+            amount: 2000000,
+            date: DateTime(now.year - 1, 6, 15, 10),
+          ),
+        );
+        await db.addTransaction(
+          TransactionsCompanion.insert(
+            walletId: walletId,
+            categoryId: expenseCat.id,
+            kind: 'expense',
+            amount: 500000,
+            date: DateTime(now.year - 1, 6, 15, 12),
+          ),
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [databaseProvider.overrideWithValue(db)],
+            child: const MaterialApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: StatsScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Averages & Savings Rate section is visible with 75.0% savings rate
+        // and / day, / mo, / yr toggle chips.
+        expect(find.text('Averages'), findsOneWidget);
+        expect(find.text('75.0%'), findsOneWidget);
+        expect(find.text('/ yr'), findsOneWidget);
+
+        // Switch unit to / yr
+        await tester.tap(find.text('/ yr'));
+        await tester.pumpAndSettle();
+        expect(find.text('Avg. income / yr'), findsOneWidget);
+
+        // Scroll down to Yearly summary card and verify both years + average row
+        final yearlyTitle = find.text('Yearly summary');
+        await tester.scrollUntilVisible(
+          yearlyTitle,
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        expect(yearlyTitle, findsOneWidget);
+        expect(find.text('${now.year}'), findsWidgets);
+        expect(find.text('${now.year - 1}'), findsOneWidget);
+        expect(find.text('Yearly average'), findsOneWidget);
+
+        // Tapping previous year jumps StatsScreen to that year's filter.
+        await tester.tap(find.text('${now.year - 1}'));
+        await tester.pumpAndSettle();
+        expect(find.text('${now.year - 1}'), findsWidgets);
 
         await tester.pumpWidget(const SizedBox());
         await tester.pump(const Duration(milliseconds: 100));

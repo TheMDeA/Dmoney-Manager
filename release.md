@@ -1,6 +1,5 @@
-## [3.2.3] - 2026-12-26
+## [3.2.4] - 2026-12-27
 
-### Fixed
-- **Restored double-tap category drill-down**: single-tapping a category row on **Stats** or **Structure** again highlights/toggles its donut slice, while double-tapping opens `TransactionsScreen` pre-filtered to that category and active date range.
-- **Structure donut slice highlighting**: wrapped callout and center-readout overlays in `IgnorePointer`, expanded tapped slices while dimming unselected segments/callouts, and highlighted the matching category row below.
-- **Donut center text overlap**: constrained the center readout width inside the inner hole with `FittedBox(fit: BoxFit.scaleDown)` on both **Structure** (`106px` inside `128px`) and **Stats** (`98px` inside `116px`) so large totals never overlap the ring.
+### Added
+- **Averages & Savings Rate card on Stats**: added a 2×2 metrics card right below **Overview** with inline **`/ day` · `/ mo` · `/ yr`** toggle chips (auto-defaulting to `/ mo` for All & Yearly and `/ day` for shorter periods), showing **Avg. income**, **Avg. expense**, **Avg. net**, **Savings rate** (`(Income − Expense) / Income` with progress bar), and a per-transaction average + count footer calculated over the real tracked span.
+- **Yearly Summary card on Stats**: added a year-by-year cash-basis summary card below **Net worth** showing each recorded year's income, expense, net, and transaction count plus a highlighted **Yearly average** footer row; tapping any year jumps Stats straight to that year's filter, with full English & Indonesian translations.

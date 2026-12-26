@@ -28,6 +28,7 @@ import '../transactions/transactions_screen.dart';
 import '../transactions/widgets/month_selector.dart';
 import 'structure_screen.dart';
 import 'widgets/stats_period_picker.dart';
+import 'widgets/stats_summary_cards.dart';
 
 /// Reports: expense donut, 6-month income/expense bars, net-savings trend.
 /// All charts are live (driven by the transaction stream), tappable, and
@@ -46,6 +47,9 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
 
   final _scrollController = ScrollController();
   StatsPeriod _period = StatsPeriod.monthly(DateTime.now());
+  StatsAverageUnit _averageUnit = defaultAverageUnitFor(
+    StatsPeriodKind.monthly,
+  );
   int _touchedDonutIndex = -1;
   int _netWorthRange = 6;
   int? _trendSelected;
@@ -89,6 +93,8 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
   late Stream<List<Wallet>> _walletsStream;
   late Stream<List<KindTotal>> _cashKindStream;
   late Stream<List<KindTotal>> _afterStream;
+  late Stream<CashPeriodMetrics> _periodMetricsStream;
+  late Stream<List<YearlyCashTotal>> _yearlyStream;
 
   void _bindStreams(AppDatabase db, int? accountId) {
     final key = (db: db, period: _period, accountId: accountId);
@@ -137,6 +143,12 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
             now,
             accountId: accountId,
           );
+    _periodMetricsStream = db.watchCashPeriodMetrics(
+      periodStart,
+      periodEnd,
+      accountId: accountId,
+    );
+    _yearlyStream = db.watchCashYearlyTotals(accountId: accountId);
   }
 
   void _triggerMonthSlide(int dir) {
@@ -150,6 +162,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
 
   void _applyPeriod(StatsPeriod next, {int? slideDir}) {
     if (next == _period) return;
+    final kindChanged = next.kind != _period.kind;
     final dir =
         slideDir ??
         (next.kind == _period.kind
@@ -157,6 +170,9 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
             : 1);
     setState(() {
       _period = next;
+      if (kindChanged) {
+        _averageUnit = defaultAverageUnitFor(next.kind);
+      }
       _touchedDonutIndex = -1;
     });
     _triggerMonthSlide(dir);
@@ -408,7 +424,32 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
                                       action: _netWorthRangeChips(),
                                     ),
                                     _netWorthCard(context, hidden, l10n),
-                                    SizedBox(height: 8),
+                                    StreamBuilder<List<YearlyCashTotal>>(
+                                      stream: _yearlyStream,
+                                      builder: (context, ySnap) {
+                                        return StatsYearlySummarySection(
+                                          years:
+                                              ySnap.data ??
+                                              const <YearlyCashTotal>[],
+                                          hidden: hidden,
+                                          onSelectYear: (year) {
+                                            _applyPeriod(
+                                              StatsPeriod.yearly(
+                                                DateTime(year),
+                                              ),
+                                            );
+                                            if (_scrollController.hasClients) {
+                                              _scrollController.animateTo(
+                                                0,
+                                                duration: AppMotion.normal,
+                                                curve: AppMotion.enter,
+                                              );
+                                            }
+                                          },
+                                        );
+                                      },
+                                    ),
+                                    const SizedBox(height: 8),
                                   ],
                                 ),
                               );
@@ -559,6 +600,29 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
                           ],
                         ),
                       ),
+                    ),
+                    StreamBuilder<CashPeriodMetrics>(
+                      stream: _periodMetricsStream,
+                      builder: (context, mSnap) {
+                        final metrics =
+                            mSnap.data ??
+                            (
+                              txCount: 0,
+                              expenseCount: 0,
+                              firstDate: null,
+                              lastDate: null,
+                            );
+                        return StatsAveragesSection(
+                          period: _period,
+                          income: income,
+                          expense: expense,
+                          metrics: metrics,
+                          unit: _averageUnit,
+                          onUnitChanged: (u) =>
+                              setState(() => _averageUnit = u),
+                          hidden: hidden,
+                        );
+                      },
                     ),
                   ],
                 );

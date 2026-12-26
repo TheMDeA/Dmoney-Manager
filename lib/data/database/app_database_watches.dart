@@ -519,6 +519,97 @@ extension AppDatabaseWatches on AppDatabase {
     );
   }
 
+  /// Cash-basis transaction count, expense count, and earliest/latest date
+  /// inside [from, to]. Powers the Stats Averages & Savings Rate card.
+  Stream<CashPeriodMetrics> watchCashPeriodMetrics(
+    DateTime from,
+    DateTime to, {
+    int? accountId,
+  }) {
+    final countExpr = transactions.id.count();
+    final minDateExpr = transactions.date.min();
+    final maxDateExpr = transactions.date.max();
+    final q = selectOnly(transactions);
+    final cash = _cashJoin(q);
+    q.addColumns([cash.kind, countExpr, minDateExpr, maxDateExpr]);
+    if (accountId != null) q.where(cash.src.accountId.equals(accountId));
+    q
+      ..where(
+        cash.kind.isNotNull() & transactions.date.isBetweenValues(from, to),
+      )
+      ..groupBy([cash.kind]);
+    return q.watch().map((rows) {
+      var txCount = 0;
+      var expenseCount = 0;
+      DateTime? firstDate;
+      DateTime? lastDate;
+      for (final row in rows) {
+        final kind = row.read(cash.kind);
+        final c = row.read(countExpr) ?? 0;
+        txCount += c;
+        if (kind == 'expense') expenseCount += c;
+        final minD = row.read(minDateExpr);
+        final maxD = row.read(maxDateExpr);
+        if (minD != null && (firstDate == null || minD.isBefore(firstDate))) {
+          firstDate = minD;
+        }
+        if (maxD != null && (lastDate == null || maxD.isAfter(lastDate))) {
+          lastDate = maxD;
+        }
+      }
+      return (
+        txCount: txCount,
+        expenseCount: expenseCount,
+        firstDate: firstDate,
+        lastDate: lastDate,
+      );
+    });
+  }
+
+  /// Cash-basis per-year income, expense, and transaction count across all
+  /// recorded years, sorted newest year first. Powers the Yearly Summary card.
+  Stream<List<YearlyCashTotal>> watchCashYearlyTotals({int? accountId}) {
+    final yearExpr = CustomExpression<String>(
+      "strftime('%Y', transactions.date, 'unixepoch', 'localtime')",
+    );
+    final totalExpr = transactions.amount.sum();
+    final countExpr = transactions.id.count();
+    final q = selectOnly(transactions);
+    final cash = _cashJoin(q);
+    q.addColumns([yearExpr, cash.kind, totalExpr, countExpr]);
+    if (accountId != null) q.where(cash.src.accountId.equals(accountId));
+    q
+      ..where(cash.kind.isNotNull())
+      ..groupBy([yearExpr, cash.kind])
+      ..orderBy([OrderingTerm.desc(yearExpr)]);
+    return q.watch().map((rows) {
+      final byYear = <int, ({int income, int expense, int txCount})>{};
+      for (final row in rows) {
+        final year = int.tryParse(row.read(yearExpr) ?? '');
+        if (year == null) continue;
+        final kind = row.read(cash.kind) ?? '';
+        final amount = row.read(totalExpr) ?? 0;
+        final count = row.read(countExpr) ?? 0;
+        final cur = byYear[year] ?? (income: 0, expense: 0, txCount: 0);
+        byYear[year] = (
+          income: cur.income + (kind == 'income' ? amount : 0),
+          expense: cur.expense + (kind == 'expense' ? amount : 0),
+          txCount: cur.txCount + count,
+        );
+      }
+      final years = byYear.keys.toList()..sort((a, b) => b.compareTo(a));
+      return [
+        for (final y in years)
+          (
+            year: y,
+            income: byYear[y]!.income,
+            expense: byYear[y]!.expense,
+            txCount: byYear[y]!.txCount,
+          ),
+      ];
+    });
+  }
+
   Stream<List<Budget>> watchBudgets(String month) =>
       (select(budgets)..where((b) => b.month.equals(month))).watch();
 

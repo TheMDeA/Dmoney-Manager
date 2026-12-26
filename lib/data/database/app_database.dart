@@ -821,6 +821,22 @@ typedef KindTotal = ({String kind, int total});
 typedef DailyTotal = ({String day, String kind, int total});
 typedef HourlyTotal = ({String hour, String kind, int total});
 
+/// Cash-basis transaction counts and date span inside a period (Averages card).
+typedef CashPeriodMetrics = ({
+  int txCount,
+  int expenseCount,
+  DateTime? firstDate,
+  DateTime? lastDate,
+});
+
+/// Cash-basis per-year totals (Yearly summary card), newest year first.
+typedef YearlyCashTotal = ({
+  int year,
+  int income,
+  int expense,
+  int txCount,
+});
+
 /// Cash-basis expressions for one transaction row: the source and
 /// destination wallet aliases plus the effective kind/category
 /// expressions built over them by the `_cashJoin` helper.

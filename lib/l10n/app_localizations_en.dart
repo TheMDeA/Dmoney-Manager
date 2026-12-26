@@ -266,6 +266,45 @@ class AppLocalizationsEn extends AppLocalizations {
   String get statsThisYear => 'This year';
 
   @override
+  String get statsAverages => 'Averages';
+
+  @override
+  String get statsPerDayShort => '/ day';
+
+  @override
+  String get statsPerMonthShort => '/ mo';
+
+  @override
+  String get statsPerYearShort => '/ yr';
+
+  @override
+  String get statsAvgIncome => 'Avg. income';
+
+  @override
+  String get statsAvgExpense => 'Avg. expense';
+
+  @override
+  String get statsAvgNet => 'Avg. net';
+
+  @override
+  String get statsSavingsRate => 'Savings rate';
+
+  @override
+  String statsAvgPerTx(Object amount) {
+    return 'Avg. $amount / tx';
+  }
+
+  @override
+  String get statsYearlySummary => 'Yearly summary';
+
+  @override
+  String get statsYearlyAverage => 'Yearly average';
+
+  @override
+  String get statsYearlyEmpty =>
+      'Yearly summaries will appear once transactions are recorded.';
+
+  @override
   String get homeChooseFromGallery => 'Choose from gallery';
 
   @override
