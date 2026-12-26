@@ -1,5 +1,4 @@
-## [3.2.4] - 2026-12-27
+## [3.2.5] - 2026-12-27
 
-### Added
-- **Averages & Savings Rate card on Stats**: added a 2×2 metrics card right below **Overview** with inline **`/ day` · `/ mo` · `/ yr`** toggle chips (auto-defaulting to `/ mo` for All & Yearly and `/ day` for shorter periods), showing **Avg. income**, **Avg. expense**, **Avg. net**, **Savings rate** (`(Income − Expense) / Income` with progress bar), and a per-transaction average + count footer calculated over the real tracked span.
-- **Yearly Summary card on Stats**: added a year-by-year cash-basis summary card below **Net worth** showing each recorded year's income, expense, net, and transaction count plus a highlighted **Yearly average** footer row; tapping any year jumps Stats straight to that year's filter, with full English & Indonesian translations.
+### Changed
+- **Year-scoped Averages card with basis note**: the **Averages** card on Stats now stays anchored to the full calendar year of the viewed date (e.g. viewing Jun 2026 shows 2026 averages; viewing Jul 2025 shows 2025 averages; viewing All transactions shows all-time averages), defaults consistently to `/ mo`, and displays a small note inside the card (`Based on 2026 (1 Jan – 27 Dec)` / `Berdasarkan 2026 (1 Jan – 27 Des)`) so the date basis is always clear.

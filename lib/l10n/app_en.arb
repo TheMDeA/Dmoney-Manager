@@ -86,6 +86,8 @@
   "statsYearlySummary": "Yearly summary",
   "statsYearlyAverage": "Yearly average",
   "statsYearlyEmpty": "Yearly summaries will appear once transactions are recorded.",
+  "statsAveragesBasedOn": "Based on {year} ({range})",
+  "statsAveragesBasedOnAll": "Based on all data ({range})",
   "homeChooseFromGallery": "Choose from gallery",
   "homeCouldNotOpenCamera": "Could not open camera: {error}",
   "homeEnablePasswordLock": "Enable Password protection in Settings to use the lock",

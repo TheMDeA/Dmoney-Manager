@@ -2,11 +2,13 @@ import 'dart:math' as math;
 
 import 'package:dmoney_manager/l10n/app_localizations.dart';
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 
 import '../../../core/theme/app_accents.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_text_styles.dart';
+import '../../../core/utils/app_locale.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/utils/haptics.dart';
 import '../../../core/utils/stats_period.dart';
@@ -19,12 +21,10 @@ import '../../../data/database/app_database.dart';
 /// Normalization unit for the Stats Averages card.
 enum StatsAverageUnit { day, month, year }
 
-/// Default average unit for a given [StatsPeriodKind]:
-/// `/ mo` for All & Yearly, `/ day` for shorter periods.
-StatsAverageUnit defaultAverageUnitFor(StatsPeriodKind kind) => switch (kind) {
-  StatsPeriodKind.all || StatsPeriodKind.yearly => StatsAverageUnit.month,
-  _ => StatsAverageUnit.day,
-};
+/// Default average unit for a given [StatsPeriodKind]: always `/ mo` since
+/// Averages is scoped to the active year (or all recorded data).
+StatsAverageUnit defaultAverageUnitFor(StatsPeriodKind kind) =>
+    StatsAverageUnit.month;
 
 /// Computed averages and savings rate for a period.
 typedef StatsAveragesData = ({
@@ -97,7 +97,7 @@ StatsAveragesData computeStatsAverages({
 }
 
 /// Option 1: Averages & Savings Rate section (header with `/ day` · `/ mo` · `/ yr`
-/// toggle + 2×2 metrics grid + per-transaction footer).
+/// toggle + date/year basis note + 2×2 metrics grid + per-transaction footer).
 class StatsAveragesSection extends StatelessWidget {
   const StatsAveragesSection({
     super.key,
@@ -123,6 +123,34 @@ class StatsAveragesSection extends StatelessWidget {
     StatsAverageUnit.month => l10n.statsPerMonthShort,
     StatsAverageUnit.year => l10n.statsPerYearShort,
   };
+
+  String _basisNote(AppLocalizations l10n) {
+    final locale = appLocaleCode;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    if (period.kind == StatsPeriodKind.all) {
+      final first = metrics.firstDate;
+      if (first == null) return l10n.statsPeriodAllTransactions;
+      final last = metrics.lastDate;
+      final endDay = last != null && last.isAfter(today) ? last : today;
+      final fmt = DateFormat('MMM yyyy', locale);
+      final s = fmt.format(first);
+      final e = fmt.format(endDay);
+      return l10n.statsAveragesBasedOnAll(s == e ? s : '$s – $e');
+    }
+    final year = period.anchor.year;
+    final startDay = DateTime(year, 1, 1);
+    final dec31 = DateTime(year, 12, 31);
+    final endDay = (year == today.year && today.isBefore(dec31))
+        ? today
+        : dec31;
+    final fmt = DateFormat('d MMM', locale);
+    // gen-l10n orders parameters alphabetically: (range, year).
+    return l10n.statsAveragesBasedOn(
+      '${fmt.format(startDay)} – ${fmt.format(endDay)}',
+      '$year',
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -159,6 +187,15 @@ class StatsAveragesSection extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                Text(
+                  _basisNote(l10n),
+                  style: TextStyle(
+                    color: context.textMuted,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                const SizedBox(height: 10),
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 4),
                   child: Row(

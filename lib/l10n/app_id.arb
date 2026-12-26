@@ -86,6 +86,8 @@
   "statsYearlySummary": "Ringkasan tahunan",
   "statsYearlyAverage": "Rata-rata tahunan",
   "statsYearlyEmpty": "Ringkasan tahunan akan muncul setelah transaksi dicatat.",
+  "statsAveragesBasedOn": "Berdasarkan {year} ({range})",
+  "statsAveragesBasedOnAll": "Berdasarkan semua data ({range})",
   "homeChooseFromGallery": "Pilih dari galeri",
   "homeCouldNotOpenCamera": "Tidak dapat membuka kamera: {error}",
   "homeEnablePasswordLock": "Aktifkan Proteksi kata sandi di Pengaturan untuk memakai kunci",

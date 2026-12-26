@@ -614,6 +614,18 @@ abstract class AppLocalizations {
   /// **'Yearly summaries will appear once transactions are recorded.'**
   String get statsYearlyEmpty;
 
+  /// No description provided for @statsAveragesBasedOn.
+  ///
+  /// In en, this message translates to:
+  /// **'Based on {year} ({range})'**
+  String statsAveragesBasedOn(Object range, Object year);
+
+  /// No description provided for @statsAveragesBasedOnAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Based on all data ({range})'**
+  String statsAveragesBasedOnAll(Object range);
+
   /// No description provided for @homeChooseFromGallery.
   ///
   /// In en, this message translates to:

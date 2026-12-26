@@ -408,9 +408,10 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Averages & Savings Rate section is visible with 75.0% savings rate
-        // and / day, / mo, / yr toggle chips.
+        // Averages & Savings Rate section is visible with 75.0% savings rate,
+        // the year basis note, and / day, / mo, / yr toggle chips.
         expect(find.text('Averages'), findsOneWidget);
+        expect(find.textContaining('Based on ${now.year}'), findsOneWidget);
         expect(find.text('75.0%'), findsOneWidget);
         expect(find.text('/ yr'), findsOneWidget);
 

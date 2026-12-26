@@ -305,6 +305,16 @@ class AppLocalizationsEn extends AppLocalizations {
       'Yearly summaries will appear once transactions are recorded.';
 
   @override
+  String statsAveragesBasedOn(Object range, Object year) {
+    return 'Based on $year ($range)';
+  }
+
+  @override
+  String statsAveragesBasedOnAll(Object range) {
+    return 'Based on all data ($range)';
+  }
+
+  @override
   String get homeChooseFromGallery => 'Choose from gallery';
 
   @override

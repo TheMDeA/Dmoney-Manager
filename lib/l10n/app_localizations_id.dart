@@ -304,6 +304,16 @@ class AppLocalizationsId extends AppLocalizations {
       'Ringkasan tahunan akan muncul setelah transaksi dicatat.';
 
   @override
+  String statsAveragesBasedOn(Object range, Object year) {
+    return 'Berdasarkan $year ($range)';
+  }
+
+  @override
+  String statsAveragesBasedOnAll(Object range) {
+    return 'Berdasarkan semua data ($range)';
+  }
+
+  @override
   String get homeChooseFromGallery => 'Pilih dari galeri';
 
   @override

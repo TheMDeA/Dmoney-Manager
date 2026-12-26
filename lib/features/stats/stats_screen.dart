@@ -93,10 +93,36 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
   late Stream<List<Wallet>> _walletsStream;
   late Stream<List<KindTotal>> _cashKindStream;
   late Stream<List<KindTotal>> _afterStream;
-  late Stream<CashPeriodMetrics> _periodMetricsStream;
+  ({AppDatabase db, StatsPeriod period, int? accountId})? _avgStreamsKey;
+  late Stream<List<KindTotal>> _avgKindStream;
+  late Stream<CashPeriodMetrics> _avgMetricsStream;
   late Stream<List<YearlyCashTotal>> _yearlyStream;
 
+  /// The Averages card is unaffected by day/week/month/quarter/custom
+  /// granularity — it always summarizes the full calendar year of the
+  /// viewed date (e.g. Jun 2026 → 2026, Jul 2025 → 2025), or all data
+  /// when viewing "All transactions".
+  StatsPeriod get _averagesPeriod => _period.kind == StatsPeriodKind.all
+      ? StatsPeriod.all()
+      : StatsPeriod.yearly(DateTime(_period.anchor.year));
+
   void _bindStreams(AppDatabase db, int? accountId) {
+    final avgPeriod = _averagesPeriod;
+    final avgKey = (db: db, period: avgPeriod, accountId: accountId);
+    if (_avgStreamsKey != avgKey) {
+      _avgStreamsKey = avgKey;
+      _avgKindStream = db.watchCashKindTotals(
+        avgPeriod.from,
+        avgPeriod.to,
+        accountId: accountId,
+      );
+      _avgMetricsStream = db.watchCashPeriodMetrics(
+        avgPeriod.from,
+        avgPeriod.to,
+        accountId: accountId,
+      );
+    }
+
     final key = (db: db, period: _period, accountId: accountId);
     if (_streamsKey == key) return;
     _streamsKey = key;
@@ -143,11 +169,6 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
             now,
             accountId: accountId,
           );
-    _periodMetricsStream = db.watchCashPeriodMetrics(
-      periodStart,
-      periodEnd,
-      accountId: accountId,
-    );
     _yearlyStream = db.watchCashYearlyTotals(accountId: accountId);
   }
 
@@ -162,7 +183,6 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
 
   void _applyPeriod(StatsPeriod next, {int? slideDir}) {
     if (next == _period) return;
-    final kindChanged = next.kind != _period.kind;
     final dir =
         slideDir ??
         (next.kind == _period.kind
@@ -170,9 +190,6 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
             : 1);
     setState(() {
       _period = next;
-      if (kindChanged) {
-        _averageUnit = defaultAverageUnitFor(next.kind);
-      }
       _touchedDonutIndex = -1;
     });
     _triggerMonthSlide(dir);
@@ -601,26 +618,37 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
                         ),
                       ),
                     ),
-                    StreamBuilder<CashPeriodMetrics>(
-                      stream: _periodMetricsStream,
-                      builder: (context, mSnap) {
-                        final metrics =
-                            mSnap.data ??
-                            (
-                              txCount: 0,
-                              expenseCount: 0,
-                              firstDate: null,
-                              lastDate: null,
+                    StreamBuilder<List<KindTotal>>(
+                      stream: _avgKindStream,
+                      builder: (context, akSnap) {
+                        final avgKinds = {
+                          for (final k in (akSnap.data ?? const <KindTotal>[]))
+                            k.kind: k.total,
+                        };
+                        final avgIncome = avgKinds['income'] ?? 0;
+                        final avgExpense = avgKinds['expense'] ?? 0;
+                        return StreamBuilder<CashPeriodMetrics>(
+                          stream: _avgMetricsStream,
+                          builder: (context, mSnap) {
+                            final metrics =
+                                mSnap.data ??
+                                (
+                                  txCount: 0,
+                                  expenseCount: 0,
+                                  firstDate: null,
+                                  lastDate: null,
+                                );
+                            return StatsAveragesSection(
+                              period: _averagesPeriod,
+                              income: avgIncome,
+                              expense: avgExpense,
+                              metrics: metrics,
+                              unit: _averageUnit,
+                              onUnitChanged: (u) =>
+                                  setState(() => _averageUnit = u),
+                              hidden: hidden,
                             );
-                        return StatsAveragesSection(
-                          period: _period,
-                          income: income,
-                          expense: expense,
-                          metrics: metrics,
-                          unit: _averageUnit,
-                          onUnitChanged: (u) =>
-                              setState(() => _averageUnit = u),
-                          hidden: hidden,
+                          },
                         );
                       },
                     ),
