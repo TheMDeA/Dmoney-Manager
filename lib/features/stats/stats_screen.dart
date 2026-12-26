@@ -14,6 +14,7 @@ import 'package:dmoney_manager/l10n/app_localizations.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/haptics.dart';
 import '../../core/utils/paylater.dart';
+import '../../core/utils/stats_period.dart';
 import '../../core/widgets/count_up_money.dart';
 import '../../core/widgets/entrance.dart';
 import '../../core/widgets/app_page_route.dart';
@@ -26,6 +27,7 @@ import '../accounts/active_account_banner.dart';
 import '../transactions/transactions_screen.dart';
 import '../transactions/widgets/month_selector.dart';
 import 'structure_screen.dart';
+import 'widgets/stats_period_picker.dart';
 
 /// Reports: expense donut, 6-month income/expense bars, net-savings trend.
 /// All charts are live (driven by the transaction stream), tappable, and
@@ -43,7 +45,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
   static const _animCurve = Curves.easeOutCubic;
 
   final _scrollController = ScrollController();
-  DateTime _month = DateTime(DateTime.now().year, DateTime.now().month);
+  StatsPeriod _period = StatsPeriod.monthly(DateTime.now());
   int _touchedDonutIndex = -1;
   int _netWorthRange = 6;
   int? _trendSelected;
@@ -62,12 +64,12 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
     super.dispose();
   }
 
-  // Query streams, (re)created only when the month or account changes —
+  // Query streams, (re)created only when the period or account changes —
   // NOT on every build. Creating them inline in build() meant every
   // setState (donut tap, chip selection) resubscribed all nine queries,
   // re-running them and replaying every chart animation. With stable
   // stream objects, a StreamBuilder rebuilds only when its data changes.
-  ({AppDatabase db, DateTime month, int? accountId})? _streamsKey;
+  ({AppDatabase db, StatsPeriod period, int? accountId})? _streamsKey;
   late Stream<List<CategoryTotal>> _donutStream;
   late Stream<List<CategoryTotal>> _prevStream;
   late Stream<List<Category>> _categoriesStream;
@@ -89,16 +91,12 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
   late Stream<List<KindTotal>> _afterStream;
 
   void _bindStreams(AppDatabase db, int? accountId) {
-    final key = (db: db, month: _month, accountId: accountId);
+    final key = (db: db, period: _period, accountId: accountId);
     if (_streamsKey == key) return;
     _streamsKey = key;
-    final monthStart = DateTime(_month.year, _month.month);
-    final monthEnd = DateTime(
-      _month.year,
-      _month.month + 1,
-    ).subtract(const Duration(seconds: 1));
-    final prevStart = DateTime(_month.year, _month.month - 1);
-    final prevEnd = monthStart.subtract(const Duration(seconds: 1));
+    final periodStart = _period.from;
+    final periodEnd = _period.to;
+    final prev = _period.previous;
     final now = DateTime.now();
     final yearStart = DateTime(now.year, now.month - 11);
     final yearEnd = DateTime(
@@ -106,15 +104,17 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
       now.month + 1,
     ).subtract(const Duration(seconds: 1));
     _donutStream = db.watchCashCategoryExpenseTotals(
-      monthStart,
-      monthEnd,
+      periodStart,
+      periodEnd,
       accountId: accountId,
     );
-    _prevStream = db.watchCashCategoryExpenseTotals(
-      prevStart,
-      prevEnd,
-      accountId: accountId,
-    );
+    _prevStream = prev == null
+        ? Stream<List<CategoryTotal>>.value(const <CategoryTotal>[])
+        : db.watchCashCategoryExpenseTotals(
+            prev.from,
+            prev.to,
+            accountId: accountId,
+          );
     _categoriesStream = db.watchCategories();
     _monthlyStream = db
         .watchMonthlyKindTotals(yearStart, yearEnd, accountId: accountId)
@@ -126,20 +126,17 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
     );
     _walletsStream = db.watchWallets(accountId: accountId).asBroadcastStream();
     _cashKindStream = db.watchCashKindTotals(
-      monthStart,
-      monthEnd,
+      periodStart,
+      periodEnd,
       accountId: accountId,
     );
-    _afterStream = db.watchCashKindTotals(
-      monthEnd.add(const Duration(seconds: 1)),
-      now,
-      accountId: accountId,
-    );
-  }
-
-  bool get _isCurrentMonth {
-    final now = DateTime.now();
-    return _month.year == now.year && _month.month == now.month;
+    _afterStream = _period.kind == StatsPeriodKind.all || !periodEnd.isBefore(now)
+        ? Stream<List<KindTotal>>.value(const <KindTotal>[])
+        : db.watchCashKindTotals(
+            periodEnd.add(const Duration(seconds: 1)),
+            now,
+            accountId: accountId,
+          );
   }
 
   void _triggerMonthSlide(int dir) {
@@ -151,37 +148,68 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
     }
   }
 
-  void _shiftMonth(int delta) {
+  void _applyPeriod(StatsPeriod next, {int? slideDir}) {
+    if (next == _period) return;
+    final dir =
+        slideDir ??
+        (next.kind == _period.kind
+            ? (next.from.isAfter(_period.from) ? 1 : -1)
+            : 1);
     setState(() {
-      _month = DateTime(_month.year, _month.month + delta);
-      _touchedDonutIndex = -1;
-    });
-    _triggerMonthSlide(delta.sign);
-  }
-
-  void _goToThisMonth() {
-    final now = DateTime.now();
-    final current = DateTime(now.year, now.month);
-    if (current == _month) return;
-    final dir = current.isAfter(_month) ? 1 : -1;
-    setState(() {
-      _month = current;
+      _period = next;
       _touchedDonutIndex = -1;
     });
     _triggerMonthSlide(dir);
   }
 
-  Future<void> _pickMonth() async {
-    final picked = await showMonthYearPicker(context, _month);
+  void _shiftPeriod(int delta) {
+    if (!_period.canShift) return;
+    _applyPeriod(_period.shift(delta), slideDir: delta.sign);
+  }
+
+  void _goToCurrentPeriod() {
+    _applyPeriod(StatsPeriod.forKind(_period.kind));
+  }
+
+  Future<void> _openPeriodSheet() async {
+    final picked = await showStatsPeriodSheet(context, current: _period);
     if (picked == null || !mounted) return;
-    final target = DateTime(picked.year, picked.month);
-    if (target == _month) return;
-    final dir = target.isAfter(_month) ? 1 : -1;
-    setState(() {
-      _month = target;
-      _touchedDonutIndex = -1;
-    });
-    _triggerMonthSlide(dir);
+    _applyPeriod(picked);
+  }
+
+  Future<void> _pickPeriodDate() async {
+    switch (_period.kind) {
+      case StatsPeriodKind.monthly:
+        final picked = await showMonthYearPicker(context, _period.anchor);
+        if (picked == null || !mounted) return;
+        _applyPeriod(StatsPeriod.monthly(picked));
+      case StatsPeriodKind.daily:
+      case StatsPeriodKind.weekly:
+        final now = DateTime.now();
+        final picked = await showDatePicker(
+          context: context,
+          initialDate: _period.anchor,
+          firstDate: DateTime(2000, 1, 1),
+          lastDate: DateTime(now.year + 5, 12, 31),
+        );
+        if (picked == null || !mounted) return;
+        _applyPeriod(
+          _period.kind == StatsPeriodKind.daily
+              ? StatsPeriod.daily(picked)
+              : StatsPeriod.weekly(picked),
+        );
+      case StatsPeriodKind.custom:
+        final picked = await showStatsCustomRangePicker(
+          context,
+          current: _period,
+        );
+        if (picked == null || !mounted) return;
+        _applyPeriod(picked);
+      case StatsPeriodKind.quarterly:
+      case StatsPeriodKind.yearly:
+      case StatsPeriodKind.all:
+        await _openPeriodSheet();
+    }
   }
 
   @override
@@ -202,6 +230,8 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
       }
     });
 
+    final isCurrent = _period.isCurrent();
+
     return Scaffold(
       body: AmbientGlow(
         child: Column(
@@ -210,23 +240,35 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
             ScreenHeader(
               title: l10n.statsTitle,
               tabIndex: 3,
-              action: AnimatedSwitcher(
-                duration: AppMotion.normal,
-                child: _isCurrentMonth
-                    ? const SizedBox.shrink(key: ValueKey('no-this-month'))
-                    : HeaderPillButton(
-                        key: const ValueKey('this-month'),
-                        label: l10n.exportThisMonth,
-                        onTap: _goToThisMonth,
-                      ),
+              action: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  AnimatedSwitcher(
+                    duration: AppMotion.normal,
+                    child: isCurrent
+                        ? const SizedBox.shrink(key: ValueKey('no-jump'))
+                        : Padding(
+                            key: ValueKey('jump-${_period.kind}'),
+                            padding: const EdgeInsets.only(right: 8),
+                            child: HeaderPillButton(
+                              label: _period.jumpToCurrentLabel(l10n),
+                              onTap: _goToCurrentPeriod,
+                            ),
+                          ),
+                  ),
+                  StatsPeriodFilterButton(
+                    kind: _period.kind,
+                    onTap: _openPeriodSheet,
+                  ),
+                ],
               ),
             ),
-            // Pinned above the scroll view so the month can be changed
+            // Pinned above the scroll view so the date range can be changed
             // from anywhere on the screen, not just at the top.
-            MonthSelector(
-              month: _month,
-              onShift: _shiftMonth,
-              onPick: _pickMonth,
+            StatsPeriodSelector(
+              period: _period,
+              onShift: _shiftPeriod,
+              onPick: _pickPeriodDate,
             ),
             const Align(
               alignment: Alignment.centerLeft,
@@ -324,7 +366,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
                                                 Haptics.select();
                                                 StructureScreen.open(
                                                   context,
-                                                  month: _month,
+                                                  period: _period,
                                                 );
                                               },
                                               child: Text(l10n.statsShowMore),
@@ -487,7 +529,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
                                 Navigator.of(context).push(
                                   AppPageRoute(
                                     builder: (_) => TransactionsScreen(
-                                      initialMonth: _month,
+                                      initialPeriod: _period,
                                     ),
                                   ),
                                 );
@@ -587,17 +629,16 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
     );
   }
 
-  String _prevMonthLabel() {
-    final names = monthAbbreviations();
-    final p = DateTime(_month.year, _month.month - 1);
-    return '${names[p.month - 1]} ${p.year}';
+  String? _prevPeriodLabel(AppLocalizations l10n) {
+    final prev = _period.previous;
+    return prev?.label(l10n);
   }
 
   // -------------------------------- insights --------------------------------
 
-  /// Smart takeaways comparing the selected month against the previous
+  /// Smart takeaways comparing the selected period against the previous
   /// one: biggest category, largest movers, and daily spending pace.
-  /// Noise guards: a category must represent at least 3% of the month's
+  /// Noise guards: a category must represent at least 3% of the period's
   /// spending, and movers need a >= 15% swing to be worth mentioning.
   List<({IconData icon, Color color, String title, String subtitle})>
   _buildInsights(
@@ -613,7 +654,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
     final curTotal = cur.fold<int>(0, (s, e) => s + e.total);
     if (curTotal == 0) return insights;
     final prevTotal = prev.fold<int>(0, (s, e) => s + e.total);
-    final prevLabel = _prevMonthLabel();
+    final prevLabel = _prevPeriodLabel(l10n);
     final curMap = {for (final e in cur) e.categoryId: e.total};
     final prevMap = {for (final e in prev) e.categoryId: e.total};
     String nameOf(int id) => cats[id]?.name ?? l10n.statsOther;
@@ -637,7 +678,11 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
       subtitle: l10n.statsLeadsSubtitle(m(top.total), share),
     ));
 
-    // 2-3. Biggest riser and faller vs last month.
+    // When viewing "All transactions", there is no previous period to compare.
+    final prevPeriod = _period.previous;
+    if (prevLabel == null || prevPeriod == null) return insights;
+
+    // 2-3. Biggest riser and faller vs previous period.
     final threshold = (curTotal * 0.03).ceil().clamp(1, 1 << 62);
     var riserId = -1;
     var riserPct = 0.0;
@@ -714,12 +759,9 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
     }
 
     // 4. Daily pace.
-    final now = DateTime.now();
-    final isCurrent = _month.year == now.year && _month.month == now.month;
-    final daysInMonth = DateTime(_month.year, _month.month + 1, 0).day;
-    final elapsed = isCurrent ? now.day : daysInMonth;
-    final prevDays = DateTime(_month.year, _month.month, 0).day;
-    if (elapsed >= 3 && prevTotal > 0) {
+    final elapsed = _period.elapsedDays();
+    final prevDays = prevPeriod.totalDays;
+    if (elapsed >= 3 && prevDays > 0 && prevTotal > 0) {
       final paceCur = (curTotal / elapsed).round();
       final pacePrev = (prevTotal / prevDays).round();
       final up = paceCur > pacePrev;
@@ -954,25 +996,22 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
               hidden: hidden,
               onTap: () {
                 Haptics.select();
-                setState(() {
-                  _touchedDonutIndex = _touchedDonutIndex == i ? -1 : i;
-                });
-              },
-              onDoubleTap: () {
-                Haptics.select();
                 final s = slices[i];
                 if (s.categoryId != null) {
-                  showCategoryTransactionsSheet(
-                    context,
-                    ref,
-                    categoryId: s.categoryId!,
-                    categoryName: s.name,
-                    total: s.amount,
-                    month: _month,
-                    kind: 'expense',
+                  Navigator.of(context).push(
+                    AppPageRoute(
+                      builder: (_) => TransactionsScreen(
+                        initialPeriod: _period,
+                        initialCategoryId: s.categoryId,
+                        initialCategoryName: s.name,
+                        initialCategoryColorHex: s.colorHex,
+                        initialCategoryIconKey: cats[s.categoryId]?.iconKey,
+                        initialKind: 'expense',
+                      ),
+                    ),
                   );
                 } else {
-                  StructureScreen.open(context, month: _month);
+                  StructureScreen.open(context, period: _period);
                 }
               },
             ),
@@ -989,11 +1028,9 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
     required bool selected,
     required bool hidden,
     required VoidCallback onTap,
-    VoidCallback? onDoubleTap,
   }) {
     return InkWell(
       onTap: onTap,
-      onDoubleTap: onDoubleTap,
       borderRadius: BorderRadius.circular(8),
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
@@ -1019,6 +1056,8 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
               '${(amount / total * 100).toStringAsFixed(0)}%  ${hidden ? maskMoneyText(formatMoney(amount)) : formatMoney(amount)}',
               style: AppTextStyles.amount(size: 13),
             ),
+            const SizedBox(width: 2),
+            Icon(Icons.chevron_right, size: 16, color: context.textMuted),
           ],
         ),
       ),

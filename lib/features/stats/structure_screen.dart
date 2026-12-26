@@ -12,6 +12,7 @@ import '../../core/utils/category_icons.dart';
 import 'package:dmoney_manager/l10n/app_localizations.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/haptics.dart';
+import '../../core/utils/stats_period.dart';
 import '../../core/widgets/app_page_route.dart';
 import '../../core/widgets/empty_state.dart';
 import '../../core/widgets/entrance.dart';
@@ -20,31 +21,41 @@ import '../../core/widgets/glass_card.dart';
 import '../../data/database/app_database.dart';
 import '../../state/providers.dart';
 import '../accounts/active_account_banner.dart';
+import '../transactions/transactions_screen.dart';
 import '../transactions/widgets/month_selector.dart';
 import '../transactions/widgets/transaction_tile.dart';
+import 'widgets/stats_period_picker.dart';
 
 /// "Show more" drill-down behind Stats' Overview and Spending by category:
-/// income/expense for one month, broken down by category — a big donut with
-/// percentage callouts plus a per-category list with amounts, shares and
-/// transaction counts. Everything animates on month/kind/data changes.
+/// income/expense for the selected period, broken down by category — a big
+/// donut with percentage callouts plus a per-category list with amounts,
+/// shares and transaction counts. Everything animates on period/kind/data
+/// changes.
 class StructureScreen extends ConsumerStatefulWidget {
   const StructureScreen({
     super.key,
-    required this.month,
+    this.month,
+    this.period,
     this.initialKind = 'expense',
   });
 
-  final DateTime month;
+  final DateTime? month;
+  final StatsPeriod? period;
   final String initialKind;
 
   static void open(
     BuildContext context, {
-    required DateTime month,
+    DateTime? month,
+    StatsPeriod? period,
     String initialKind = 'expense',
   }) {
     Navigator.of(context).push(
       AppPageRoute(
-        builder: (_) => StructureScreen(month: month, initialKind: initialKind),
+        builder: (_) => StructureScreen(
+          month: month,
+          period: period,
+          initialKind: initialKind,
+        ),
       ),
     );
   }
@@ -70,13 +81,13 @@ class _StructureScreenState extends ConsumerState<StructureScreen> {
   static const _ringBase = 38.0;
   static const _ringTouched = 50.0;
 
-  late DateTime _month;
+  late StatsPeriod _period;
   late String _kind;
   int _touched = -1;
 
   AppDatabase? _streamDb;
   String? _streamKind;
-  DateTime? _streamFrom;
+  StatsPeriod? _streamPeriod;
   int? _streamAccountId;
   late Stream<List<Category>> _catsStream;
   late Stream<List<CategoryStat>> _statsStream;
@@ -84,8 +95,7 @@ class _StructureScreenState extends ConsumerState<StructureScreen> {
   void _syncStreams(
     AppDatabase db,
     String kind,
-    DateTime from,
-    DateTime to,
+    StatsPeriod period,
     int? accountId,
   ) {
     if (!identical(_streamDb, db)) {
@@ -93,16 +103,16 @@ class _StructureScreenState extends ConsumerState<StructureScreen> {
     }
     if (!identical(_streamDb, db) ||
         _streamKind != kind ||
-        _streamFrom != from ||
+        _streamPeriod != period ||
         _streamAccountId != accountId) {
       _streamDb = db;
       _streamKind = kind;
-      _streamFrom = from;
+      _streamPeriod = period;
       _streamAccountId = accountId;
       _statsStream = db.watchCashCategoryKindStats(
         kind,
-        from,
-        to,
+        period.from,
+        period.to,
         accountId: accountId,
       );
     }
@@ -111,24 +121,69 @@ class _StructureScreenState extends ConsumerState<StructureScreen> {
   @override
   void initState() {
     super.initState();
-    _month = DateTime(widget.month.year, widget.month.month);
+    _period =
+        widget.period ?? StatsPeriod.monthly(widget.month ?? DateTime.now());
     _kind = widget.initialKind;
   }
 
   bool get _isIncome => _kind == 'income';
 
-  void _shift(int delta) => setState(() {
-    _month = DateTime(_month.year, _month.month + delta);
-    _touched = -1;
-  });
+  void _shift(int delta) {
+    if (!_period.canShift) return;
+    setState(() {
+      _period = _period.shift(delta);
+      _touched = -1;
+    });
+  }
 
-  Future<void> _pickMonth() async {
-    final picked = await showMonthYearPicker(context, _month);
-    if (picked != null) {
-      setState(() {
-        _month = picked;
-        _touched = -1;
-      });
+  Future<void> _openPeriodSheet() async {
+    final picked = await showStatsPeriodSheet(context, current: _period);
+    if (picked == null || !mounted) return;
+    setState(() {
+      _period = picked;
+      _touched = -1;
+    });
+  }
+
+  Future<void> _pickPeriodDate() async {
+    switch (_period.kind) {
+      case StatsPeriodKind.monthly:
+        final picked = await showMonthYearPicker(context, _period.anchor);
+        if (picked == null || !mounted) return;
+        setState(() {
+          _period = StatsPeriod.monthly(picked);
+          _touched = -1;
+        });
+      case StatsPeriodKind.daily:
+      case StatsPeriodKind.weekly:
+        final now = DateTime.now();
+        final picked = await showDatePicker(
+          context: context,
+          initialDate: _period.anchor,
+          firstDate: DateTime(2000, 1, 1),
+          lastDate: DateTime(now.year + 5, 12, 31),
+        );
+        if (picked == null || !mounted) return;
+        setState(() {
+          _period = _period.kind == StatsPeriodKind.daily
+              ? StatsPeriod.daily(picked)
+              : StatsPeriod.weekly(picked);
+          _touched = -1;
+        });
+      case StatsPeriodKind.custom:
+        final picked = await showStatsCustomRangePicker(
+          context,
+          current: _period,
+        );
+        if (picked == null || !mounted) return;
+        setState(() {
+          _period = picked;
+          _touched = -1;
+        });
+      case StatsPeriodKind.quarterly:
+      case StatsPeriodKind.yearly:
+      case StatsPeriodKind.all:
+        await _openPeriodSheet();
     }
   }
 
@@ -138,18 +193,28 @@ class _StructureScreenState extends ConsumerState<StructureScreen> {
     final accountId = ref.watch(selectedAccountProvider);
     final hidden = ref.watch(balanceHiddenProvider);
     final l10n = AppLocalizations.of(context)!;
-    final from = DateTime(_month.year, _month.month);
-    final to = DateTime(
-      _month.year,
-      _month.month + 1,
-    ).subtract(const Duration(seconds: 1));
-    _syncStreams(db, _kind, from, to, accountId);
+    _syncStreams(db, _kind, _period, accountId);
 
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.statsStructure)),
+      appBar: AppBar(
+        title: Text(l10n.statsStructure),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: StatsPeriodFilterButton(
+              kind: _period.kind,
+              onTap: _openPeriodSheet,
+            ),
+          ),
+        ],
+      ),
       body: Column(
         children: [
-          MonthSelector(month: _month, onShift: _shift, onPick: _pickMonth),
+          StatsPeriodSelector(
+            period: _period,
+            onShift: _shift,
+            onPick: _pickPeriodDate,
+          ),
           const Align(
             alignment: Alignment.centerLeft,
             child: ActiveAccountBanner(),
@@ -203,8 +268,8 @@ class _StructureScreenState extends ConsumerState<StructureScreen> {
   ) {
     final total = stats.fold<int>(0, (s, e) => s + e.total);
     return SingleChildScrollView(
-      // Replay the stagger whenever month or kind changes.
-      key: ValueKey('$_kind-${_month.year}-${_month.month}'),
+      // Replay the stagger whenever period or kind changes.
+      key: ValueKey('$_kind-$_period'),
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -458,21 +523,25 @@ class _StructureScreenState extends ConsumerState<StructureScreen> {
     );
   }
 
-  /// Drill-down: the category's transactions for the shown month.
+  /// Drill-down: open TransactionsScreen filtered by this category and period.
   void _openCategory(CategoryStat s, Category? c, AppLocalizations l10n) {
-    showCategoryTransactionsSheet(
-      context,
-      ref,
-      categoryId: s.categoryId,
-      categoryName: c?.name ?? l10n.statsUnknown,
-      total: s.total,
-      month: _month,
-      kind: _kind,
+    Navigator.of(context).push(
+      AppPageRoute(
+        builder: (_) => TransactionsScreen(
+          initialPeriod: _period,
+          initialCategoryId: s.categoryId,
+          initialCategoryName: c?.name ?? l10n.statsUnknown,
+          initialCategoryColorHex: c?.colorHex,
+          initialCategoryIconKey: c?.iconKey,
+          initialKind: _kind,
+        ),
+      ),
     );
   }
 }
 
-/// Modal bottom sheet listing a category's cash-basis transactions for [month].
+/// Modal bottom sheet listing a category's cash-basis transactions for [period]
+/// (or [month] when [period] is omitted).
 /// Shared by StructureScreen rows and StatsScreen spending-breakdown double-taps.
 void showCategoryTransactionsSheet(
   BuildContext context,
@@ -480,16 +549,16 @@ void showCategoryTransactionsSheet(
   required int categoryId,
   required String categoryName,
   required int total,
-  required DateTime month,
+  DateTime? month,
+  StatsPeriod? period,
   required String kind,
 }) {
   final db = ref.read(databaseProvider);
   final accountId = ref.read(selectedAccountProvider);
-  final from = DateTime(month.year, month.month);
-  final to = DateTime(
-    month.year,
-    month.month + 1,
-  ).subtract(const Duration(seconds: 1));
+  final effectivePeriod =
+      period ?? StatsPeriod.monthly(month ?? DateTime.now());
+  final from = effectivePeriod.from;
+  final to = effectivePeriod.to;
   // Modal sheet: capture the flag at open (the Home eye can't be
   // reached while it is up).
   final hidden = ref.read(balanceHiddenProvider);

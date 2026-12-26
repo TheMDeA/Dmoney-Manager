@@ -470,6 +470,78 @@ abstract class AppLocalizations {
   /// **'No transactions'**
   String get statsNoTransactions;
 
+  /// No description provided for @statsPeriodDaily.
+  ///
+  /// In en, this message translates to:
+  /// **'Daily'**
+  String get statsPeriodDaily;
+
+  /// No description provided for @statsPeriodWeekly.
+  ///
+  /// In en, this message translates to:
+  /// **'Weekly'**
+  String get statsPeriodWeekly;
+
+  /// No description provided for @statsPeriodMonthly.
+  ///
+  /// In en, this message translates to:
+  /// **'Monthly'**
+  String get statsPeriodMonthly;
+
+  /// No description provided for @statsPeriodQuarterly.
+  ///
+  /// In en, this message translates to:
+  /// **'Quarterly'**
+  String get statsPeriodQuarterly;
+
+  /// No description provided for @statsPeriodYearly.
+  ///
+  /// In en, this message translates to:
+  /// **'Yearly'**
+  String get statsPeriodYearly;
+
+  /// No description provided for @statsPeriodAll.
+  ///
+  /// In en, this message translates to:
+  /// **'All'**
+  String get statsPeriodAll;
+
+  /// No description provided for @statsPeriodAllTransactions.
+  ///
+  /// In en, this message translates to:
+  /// **'All transactions'**
+  String get statsPeriodAllTransactions;
+
+  /// No description provided for @statsPeriodCustom.
+  ///
+  /// In en, this message translates to:
+  /// **'Custom'**
+  String get statsPeriodCustom;
+
+  /// No description provided for @statsPeriodFilterTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Date filter'**
+  String get statsPeriodFilterTooltip;
+
+  /// No description provided for @statsThisWeek.
+  ///
+  /// In en, this message translates to:
+  /// **'This week'**
+  String get statsThisWeek;
+
+  /// No description provided for @statsThisQuarter.
+  ///
+  /// In en, this message translates to:
+  /// **'This quarter'**
+  String get statsThisQuarter;
+
+  /// No description provided for @statsThisYear.
+  ///
+  /// In en, this message translates to:
+  /// **'This year'**
+  String get statsThisYear;
+
   /// No description provided for @homeChooseFromGallery.
   ///
   /// In en, this message translates to:

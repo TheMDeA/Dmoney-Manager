@@ -229,6 +229,42 @@ class AppLocalizationsId extends AppLocalizations {
   String get statsNoTransactions => 'Tidak ada transaksi';
 
   @override
+  String get statsPeriodDaily => 'Harian';
+
+  @override
+  String get statsPeriodWeekly => 'Mingguan';
+
+  @override
+  String get statsPeriodMonthly => 'Bulanan';
+
+  @override
+  String get statsPeriodQuarterly => 'Kuartalan';
+
+  @override
+  String get statsPeriodYearly => 'Tahunan';
+
+  @override
+  String get statsPeriodAll => 'Semua';
+
+  @override
+  String get statsPeriodAllTransactions => 'Semua transaksi';
+
+  @override
+  String get statsPeriodCustom => 'Kustom';
+
+  @override
+  String get statsPeriodFilterTooltip => 'Filter tanggal';
+
+  @override
+  String get statsThisWeek => 'Minggu ini';
+
+  @override
+  String get statsThisQuarter => 'Kuartal ini';
+
+  @override
+  String get statsThisYear => 'Tahun ini';
+
+  @override
   String get homeChooseFromGallery => 'Pilih dari galeri';
 
   @override

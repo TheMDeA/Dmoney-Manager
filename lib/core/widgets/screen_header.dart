@@ -122,7 +122,14 @@ class _ScreenHeaderState extends ConsumerState<ScreenHeader>
                 ),
               ),
             ),
-            _entranceAction(n),
+            const SizedBox(width: 8),
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerRight,
+                child: _entranceAction(n),
+              ),
+            ),
           ],
         ),
       ),

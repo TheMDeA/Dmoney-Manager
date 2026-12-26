@@ -230,6 +230,42 @@ class AppLocalizationsEn extends AppLocalizations {
   String get statsNoTransactions => 'No transactions';
 
   @override
+  String get statsPeriodDaily => 'Daily';
+
+  @override
+  String get statsPeriodWeekly => 'Weekly';
+
+  @override
+  String get statsPeriodMonthly => 'Monthly';
+
+  @override
+  String get statsPeriodQuarterly => 'Quarterly';
+
+  @override
+  String get statsPeriodYearly => 'Yearly';
+
+  @override
+  String get statsPeriodAll => 'All';
+
+  @override
+  String get statsPeriodAllTransactions => 'All transactions';
+
+  @override
+  String get statsPeriodCustom => 'Custom';
+
+  @override
+  String get statsPeriodFilterTooltip => 'Date filter';
+
+  @override
+  String get statsThisWeek => 'This week';
+
+  @override
+  String get statsThisQuarter => 'This quarter';
+
+  @override
+  String get statsThisYear => 'This year';
+
+  @override
   String get homeChooseFromGallery => 'Choose from gallery';
 
   @override

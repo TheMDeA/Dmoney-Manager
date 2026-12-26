@@ -9,13 +9,19 @@ import '../../core/widgets/app_page_route.dart';
 import '../../core/widgets/date_scrubber.dart';
 import '../../core/widgets/coin_refresh_indicator.dart';
 import '../../core/widgets/empty_state.dart';
-import '../../core/widgets/sliding_segmented.dart';
+import '../../core/widgets/screen_header.dart';
 import '../../core/widgets/skeleton.dart';
 import '../../core/utils/cash_basis.dart';
+import '../../core/utils/category_icons.dart';
+import '../../core/utils/formatters.dart';
 import '../../core/utils/haptics.dart';
+import '../../core/utils/stats_period.dart';
+import '../../core/theme/app_accents.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_motion.dart';
 import '../accounts/active_account_banner.dart';
 import '../categories/select_category_screen.dart';
+import '../stats/widgets/stats_period_picker.dart';
 import 'add_transaction_sheet.dart';
 import '../../data/database/app_database.dart';
 import '../../state/providers.dart';
@@ -23,26 +29,56 @@ import 'widgets/grouped_transaction_list.dart';
 import 'widgets/month_overview.dart';
 import 'widgets/month_selector.dart';
 
-/// Transaction history: a Month / All view toggle, income/expense overview,
+/// Transaction history: 7-mode date filter (Daily, Weekly, Monthly, Quarterly,
+/// Yearly, All, Custom), optional category filter, income/expense overview,
 /// and transactions grouped by date with daily totals.
 ///
-/// The fast date scrubber only appears in the All view — in the Month view
-/// the month pager already handles navigation.
+/// The fast date scrubber appears for multi-month views (All, Yearly,
+/// Quarterly, or Custom spans > 45 days).
 class TransactionsScreen extends ConsumerStatefulWidget {
-  const TransactionsScreen({super.key, this.initialMonth});
+  const TransactionsScreen({
+    super.key,
+    this.initialMonth,
+    this.initialPeriod,
+    this.initialCategoryId,
+    this.initialCategoryName,
+    this.initialCategoryColorHex,
+    this.initialCategoryIconKey,
+    this.initialKind,
+  });
 
-  /// Month the pager opens on. Defaults to the current month.
+  /// Month the pager opens on when [initialPeriod] is omitted.
   final DateTime? initialMonth;
+
+  /// Explicit starting period (e.g. forwarded from StatsScreen).
+  final StatsPeriod? initialPeriod;
+
+  /// Optional starting category filter (e.g. tapped from Stats / Structure).
+  final int? initialCategoryId;
+  final String? initialCategoryName;
+  final String? initialCategoryColorHex;
+  final String? initialCategoryIconKey;
+
+  /// Optional transaction kind filter ('income' | 'expense') paired with
+  /// [initialCategoryId].
+  final String? initialKind;
 
   @override
   ConsumerState<TransactionsScreen> createState() => _TransactionsScreenState();
 }
 
 class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
-  late DateTime _month =
-      widget.initialMonth ??
-      DateTime(DateTime.now().year, DateTime.now().month);
-  var _view = 'month'; // 'month' | 'all'
+  late StatsPeriod _period =
+      widget.initialPeriod ??
+      StatsPeriod.monthly(
+        widget.initialMonth ??
+            DateTime(DateTime.now().year, DateTime.now().month),
+      );
+  late int? _categoryId = widget.initialCategoryId;
+  late String? _categoryName = widget.initialCategoryName;
+  late String? _categoryColorHex = widget.initialCategoryColorHex;
+  late String? _categoryIconKey = widget.initialCategoryIconKey;
+  late String? _kindFilter = widget.initialKind;
   final _scrollController = ScrollController();
 
   /// Bulk selection: ids of selected transactions. Non-empty = selection
@@ -54,34 +90,63 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
 
   AppDatabase? _streamDb;
   int? _streamAccountId;
-  String? _streamView;
-  DateTime? _streamStart;
+  StatsPeriod? _streamPeriod;
+  int? _streamCategoryId;
+  String? _streamKindFilter;
   late Stream<List<Wallet>> _walletsStream;
   late Stream<List<TransactionWithDetails>> _txStream;
 
   void _syncStreams(
     AppDatabase db,
     int? accountId,
-    bool all,
-    DateTime start,
-    DateTime end,
+    StatsPeriod period,
+    int? categoryId,
+    String? kindFilter,
   ) {
-    final view = all ? 'all' : 'month';
     if (!identical(_streamDb, db)) {
       _walletsStream = db.watchWallets();
     }
     if (!identical(_streamDb, db) ||
         _streamAccountId != accountId ||
-        _streamView != view ||
-        (!all && _streamStart != start)) {
+        _streamPeriod != period ||
+        _streamCategoryId != categoryId ||
+        _streamKindFilter != kindFilter) {
       _streamDb = db;
       _streamAccountId = accountId;
-      _streamView = view;
-      _streamStart = start;
-      _txStream = all
-          ? db.watchTransactions(accountId: accountId)
-          : db.watchTransactionsInRange(start, end, accountId: accountId);
+      _streamPeriod = period;
+      _streamCategoryId = categoryId;
+      _streamKindFilter = kindFilter;
+      if (categoryId != null) {
+        _txStream = db.watchCashTransactionsForCategory(
+          categoryId,
+          period.from,
+          period.to,
+          kind: kindFilter,
+          accountId: accountId,
+        );
+      } else {
+        _txStream = period.kind == StatsPeriodKind.all
+            ? db.watchTransactions(accountId: accountId)
+            : db.watchTransactionsInRange(
+                period.from,
+                period.to,
+                accountId: accountId,
+              );
+      }
     }
+  }
+
+  void _clearCategoryFilter() {
+    Haptics.select();
+    setState(() {
+      _categoryId = null;
+      _categoryName = null;
+      _categoryColorHex = null;
+      _categoryIconKey = null;
+      _kindFilter = null;
+      _selected.clear();
+    });
+    if (_scrollController.hasClients) _scrollController.jumpTo(0);
   }
 
   @override
@@ -90,29 +155,63 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
     super.dispose();
   }
 
-  void _shift(int delta) => setState(() {
-    _month = DateTime(_month.year, _month.month + delta);
-    _selected.clear();
-  });
-
-  Future<void> _pickMonth() async {
-    final picked = await showMonthYearPicker(context, _month);
-    if (picked != null && picked != _month) {
-      setState(() {
-        _month = picked;
-        _selected.clear();
-      });
-    }
-  }
-
-  void _setView(String view) {
-    if (view == _view) return;
-    Haptics.select();
+  void _applyPeriod(StatsPeriod next) {
+    if (next == _period) return;
     setState(() {
-      _view = view;
+      _period = next;
       _selected.clear();
     });
     if (_scrollController.hasClients) _scrollController.jumpTo(0);
+  }
+
+  void _shift(int delta) {
+    if (!_period.canShift) return;
+    _applyPeriod(_period.shift(delta));
+  }
+
+  void _goToCurrentPeriod() {
+    _applyPeriod(StatsPeriod.forKind(_period.kind));
+  }
+
+  Future<void> _openPeriodSheet() async {
+    final picked = await showStatsPeriodSheet(context, current: _period);
+    if (picked == null || !mounted) return;
+    _applyPeriod(picked);
+  }
+
+  Future<void> _pickPeriodDate() async {
+    switch (_period.kind) {
+      case StatsPeriodKind.monthly:
+        final picked = await showMonthYearPicker(context, _period.anchor);
+        if (picked == null || !mounted) return;
+        _applyPeriod(StatsPeriod.monthly(picked));
+      case StatsPeriodKind.daily:
+      case StatsPeriodKind.weekly:
+        final now = DateTime.now();
+        final picked = await showDatePicker(
+          context: context,
+          initialDate: _period.anchor,
+          firstDate: DateTime(2000, 1, 1),
+          lastDate: DateTime(now.year + 5, 12, 31),
+        );
+        if (picked == null || !mounted) return;
+        _applyPeriod(
+          _period.kind == StatsPeriodKind.daily
+              ? StatsPeriod.daily(picked)
+              : StatsPeriod.weekly(picked),
+        );
+      case StatsPeriodKind.custom:
+        final picked = await showStatsCustomRangePicker(
+          context,
+          current: _period,
+        );
+        if (picked == null || !mounted) return;
+        _applyPeriod(picked);
+      case StatsPeriodKind.quarterly:
+      case StatsPeriodKind.yearly:
+      case StatsPeriodKind.all:
+        await _openPeriodSheet();
+    }
   }
 
   void _toggleSelect(int id) {
@@ -318,13 +417,14 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
     final l10n = AppLocalizations.of(context)!;
     final db = ref.watch(databaseProvider);
     final accountId = ref.watch(selectedAccountProvider);
-    final all = _view == 'all';
-    final start = DateTime(_month.year, _month.month);
-    final end = DateTime(
-      _month.year,
-      _month.month + 1,
-    ).subtract(const Duration(seconds: 1));
-    _syncStreams(db, accountId, all, start, end);
+    _syncStreams(db, accountId, _period, _categoryId, _kindFilter);
+    final all = _period.kind == StatsPeriodKind.all;
+    final isCurrent = _period.isCurrent();
+    final useScrubber =
+        all ||
+        _period.kind == StatsPeriodKind.yearly ||
+        _period.kind == StatsPeriodKind.quarterly ||
+        (_period.kind == StatsPeriodKind.custom && _period.totalDays > 45);
     final selecting = _selected.isNotEmpty;
     // Back exits selection mode first; the route only pops when idle.
     return PopScope(
@@ -362,12 +462,26 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
             : AppBar(
                 title: Text(l10n.txTransactions),
                 actions: [
-                  if (!all)
-                    IconButton(
-                      tooltip: l10n.txPickMonth,
-                      icon: const Icon(Icons.calendar_month_outlined),
-                      onPressed: _pickMonth,
+                  AnimatedSwitcher(
+                    duration: AppMotion.normal,
+                    child: isCurrent
+                        ? const SizedBox.shrink(key: ValueKey('no-jump'))
+                        : Padding(
+                            key: ValueKey('jump-${_period.kind}'),
+                            padding: const EdgeInsets.only(right: 8),
+                            child: HeaderPillButton(
+                              label: _period.jumpToCurrentLabel(l10n),
+                              onTap: _goToCurrentPeriod,
+                            ),
+                          ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(right: 12),
+                    child: StatsPeriodFilterButton(
+                      kind: _period.kind,
+                      onTap: _openPeriodSheet,
                     ),
+                  ),
                 ],
               ),
         body: StreamBuilder<List<Wallet>>(
@@ -406,25 +520,72 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                     amount: t.amount,
                   );
                 }
+                final chipColor = _categoryColorHex != null
+                    ? colorFromHex(_categoryColorHex!)
+                    : context.accent;
                 return Column(
                   children: [
                     const ActiveAccountBanner(),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-                      child: Center(
-                        child: SlidingSegmented<String>(
-                          values: const ['month', 'all'],
-                          labels: [l10n.txMonth, l10n.commonAll],
-                          selected: _view,
-                          onChanged: _setView,
-                        ),
-                      ),
+                    StatsPeriodSelector(
+                      period: _period,
+                      onShift: _shift,
+                      onPick: _pickPeriodDate,
                     ),
-                    if (!all)
-                      MonthSelector(
-                        month: _month,
-                        onShift: _shift,
-                        onPick: _pickMonth,
+                    if (_categoryId != null)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: Material(
+                            color: chipColor.withValues(alpha: 0.14),
+                            shape: StadiumBorder(
+                              side: BorderSide(
+                                color: chipColor.withValues(alpha: 0.4),
+                              ),
+                            ),
+                            child: InkWell(
+                              customBorder: const StadiumBorder(),
+                              onTap: _clearCategoryFilter,
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  10,
+                                  6,
+                                  8,
+                                  6,
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      _categoryIconKey != null
+                                          ? iconForKey(_categoryIconKey!)
+                                          : Icons.category_outlined,
+                                      size: 15,
+                                      color: chipColor,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      _categoryName ?? l10n.statsUnknown,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.onSurface,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Icon(
+                                      Icons.close,
+                                      size: 15,
+                                      color: context.textMuted,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
                     MonthOverview(income: income, expense: expense),
                     Expanded(
@@ -462,7 +623,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                           : CoinRefreshIndicator(
                               onRefresh: () =>
                                   runPullToRefreshSync(context, ref),
-                              child: all
+                              child: useScrubber
                                   ? DateScrubber(
                                       controller: _scrollController,
                                       itemDates: [
