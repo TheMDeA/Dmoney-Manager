@@ -257,6 +257,60 @@ int dueThisCycle(
   return sum;
 }
 
+/// Hero card summary for the "Due" stat: returns the current cycle's overdue +
+/// current-month total when > 0; otherwise falls back to the next upcoming
+/// bill month (from [forecast] or [nextPaylaterDue]) so users near month-end
+/// see their imminent bill instead of a misleading Rp 0.
+({int amount, DateTime? fallbackMonth}) heroDueSummary(
+  List<Wallet> wallets,
+  DateTime now, {
+  List<InstallmentPlan> plans = const [],
+  List<UpcomingBillBucket>? forecast,
+}) {
+  final current = dueThisCycle(wallets, now, plans: plans);
+  if (current > 0) return (amount: current, fallbackMonth: null);
+
+  final walletsById = {for (final w in paylaterWallets(wallets)) w.id: w};
+  final buckets = forecast ?? buildUpcomingBillsForecast(plans, walletsById, now);
+  for (final b in buckets) {
+    if (!b.isOverdue && b.amount > 0) {
+      return (amount: b.amount, fallbackMonth: b.month);
+    }
+  }
+
+  final next = nextPaylaterDue(wallets, now, plans: plans);
+  if (next != null) {
+    final amt = paylaterOutstanding(next.wallet);
+    if (amt > 0) {
+      return (
+        amount: amt,
+        fallbackMonth: DateTime(next.dueDate.year, next.dueDate.month),
+      );
+    }
+  }
+  return (amount: 0, fallbackMonth: null);
+}
+
+/// Total available credit remaining across all paylater wallets with a credit
+/// limit configured, clamped at 0. Returns null when no paylater wallet has a
+/// credit limit set.
+int? totalPaylaterAvailableCredit(List<Wallet> wallets) {
+  var totalLimit = 0;
+  var totalUsed = 0;
+  var hasLimit = false;
+  for (final w in paylaterWallets(wallets)) {
+    final limit = w.creditLimit;
+    if (limit != null && limit > 0) {
+      hasLimit = true;
+      totalLimit += limit;
+      totalUsed += paylaterOutstanding(w);
+    }
+  }
+  if (!hasLimit) return null;
+  final available = totalLimit - totalUsed;
+  return available < 0 ? 0 : available;
+}
+
 /// Quote for splitting a paylater purchase across [tenor] monthly payments.
 ///
 /// Flat-monthly-fee model (how BNPL admin fees normally work): the monthly
@@ -765,6 +819,77 @@ List<UpcomingBillBucket> buildUpcomingBillsForecast(
         installmentCount: byMonth[m]!.count,
       ),
   ];
+}
+
+/// One scheduled unpaid installment inside an [UpcomingBillBucket].
+class UpcomingBillEntry {
+  const UpcomingBillEntry({
+    required this.plan,
+    required this.wallet,
+    required this.installmentIndex,
+    required this.dueDate,
+    required this.amount,
+  });
+
+  final InstallmentPlan plan;
+  final Wallet? wallet;
+  final int installmentIndex;
+  final DateTime dueDate;
+  final int amount;
+
+  /// True when this entry is the plan's immediate next payable installment.
+  bool get isNextPayable => installmentIndex == plan.paidCount;
+}
+
+/// Returns every unpaid installment belonging to [bucket], ordered by due date
+/// ascending (then wallet name, then plan name).
+List<UpcomingBillEntry> upcomingBillEntriesForBucket(
+  UpcomingBillBucket bucket,
+  List<InstallmentPlan> plans,
+  Map<int, Wallet> walletsById,
+  DateTime now,
+) {
+  final entries = <UpcomingBillEntry>[];
+  for (final p in plans) {
+    if (isPlanComplete(p)) continue;
+    final wallet = walletsById[p.walletId];
+    for (var idx = p.paidCount; idx < p.totalCount; idx++) {
+      final amt = installmentAmountAt(p, idx);
+      if (amt <= 0) continue;
+      final due = installmentDueDateAt(
+        p,
+        idx,
+        wallet?.dueDay,
+        walletStatementDay: wallet?.statementDay,
+      );
+      if (due == null) continue;
+      final isOverdue = classifyDueDate(due, now) == DueUrgency.overdue;
+      final matches = bucket.isOverdue
+          ? isOverdue
+          : !isOverdue &&
+                due.year == bucket.month.year &&
+                due.month == bucket.month.month;
+      if (matches) {
+        entries.add(
+          UpcomingBillEntry(
+            plan: p,
+            wallet: wallet,
+            installmentIndex: idx,
+            dueDate: due,
+            amount: amt,
+          ),
+        );
+      }
+    }
+  }
+  entries.sort((a, b) {
+    final dueCmp = a.dueDate.compareTo(b.dueDate);
+    if (dueCmp != 0) return dueCmp;
+    final walletCmp = (a.wallet?.name ?? '').compareTo(b.wallet?.name ?? '');
+    if (walletCmp != 0) return walletCmp;
+    return a.plan.name.compareTo(b.plan.name);
+  });
+  return entries;
 }
 
 /// Whether every installment on [p] has been paid.

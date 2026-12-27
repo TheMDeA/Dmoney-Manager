@@ -2622,6 +2622,38 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String paylaterDueInMonth(String month) {
+    return 'Due $month';
+  }
+
+  @override
+  String paylaterAvailableCredit(String amount) {
+    return '$amount available';
+  }
+
+  @override
+  String get paylaterInsufficientBalance => 'Insufficient balance';
+
+  @override
+  String get paylaterInsufficientBalanceTitle => 'Insufficient balance';
+
+  @override
+  String paylaterInsufficientBalanceConfirm(String wallet) {
+    return '$wallet has less than the payment amount and will go negative. Pay anyway?';
+  }
+
+  @override
+  String get paylaterPayAnyway => 'Pay anyway';
+
+  @override
+  String get paylaterPayBill => 'Pay bill';
+
+  @override
+  String paylaterInstallmentOf(int current, int total) {
+    return 'Installment $current of $total';
+  }
+
+  @override
   String get paylaterPayCustomCountLabel => 'Pay multiple installments';
 
   @override

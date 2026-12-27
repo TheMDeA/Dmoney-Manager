@@ -11,6 +11,7 @@ import '../../core/theme/app_text_styles.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/haptics.dart';
 import '../../core/utils/paylater.dart';
+import '../../core/widgets/animated_progress_bar.dart';
 import '../../core/widgets/app_page_route.dart';
 import '../../core/widgets/empty_state.dart';
 import '../../core/widgets/form_sheet.dart';
@@ -51,6 +52,33 @@ class _PaylaterDashboardScreenState
   String _planTab = 'active';
   int? _selectedProviderWalletId;
 
+  AppDatabase? _cachedDb;
+  DateTime? _cachedMonthKey;
+  Stream<List<Wallet>>? _walletsStream;
+  Stream<List<InstallmentPlan>>? _plansStream;
+  Stream<List<TransactionWithDetails>>? _monthTxsStream;
+
+  void _ensureStreams(AppDatabase db, DateTime now) {
+    final monthKey = DateTime(now.year, now.month);
+    if (!identical(_cachedDb, db)) {
+      _cachedDb = db;
+      _walletsStream = db.watchWallets();
+      _plansStream = db.watchInstallmentPlans();
+      _cachedMonthKey = null;
+    }
+    if (_cachedMonthKey != monthKey) {
+      _cachedMonthKey = monthKey;
+      final monthStart = DateTime(now.year, now.month, 1);
+      final monthEnd = DateTime(now.year, now.month + 1, 0, 23, 59, 59);
+      _monthTxsStream = db.watchTransactionsInRange(monthStart, monthEnd);
+    }
+  }
+
+  String _formatForSnack(int amount) {
+    final text = formatMoney(amount);
+    return ref.read(balanceHiddenProvider) ? maskMoneyText(text) : text;
+  }
+
   void _snack(String message) {
     ScaffoldMessenger.of(
       context,
@@ -63,10 +91,11 @@ class _PaylaterDashboardScreenState
     final db = ref.watch(databaseProvider);
     final hidden = ref.watch(balanceHiddenProvider);
     final now = DateTime.now();
+    _ensureStreams(db, now);
     return Scaffold(
       appBar: AppBar(title: Text(l10n.paylaterTitle)),
       body: StreamBuilder<List<Wallet>>(
-        stream: db.watchWallets(),
+        stream: _walletsStream,
         builder: (context, walSnap) {
           final wallets = walSnap.data ?? const <Wallet>[];
           final paylater = paylaterWallets(wallets);
@@ -79,22 +108,26 @@ class _PaylaterDashboardScreenState
           }
           final outstanding = totalPaylaterOutstanding(wallets);
           final ratio = paylaterLimitUsedRatio(wallets);
-          final monthStart = DateTime(now.year, now.month, 1);
-          final monthEnd = DateTime(now.year, now.month + 1, 0, 23, 59, 59);
+          final availableCredit = totalPaylaterAvailableCredit(wallets);
           return StreamBuilder<List<InstallmentPlan>>(
-            stream: db.watchInstallmentPlans(),
+            stream: _plansStream,
             builder: (context, planSnap) {
               final plans = planSnap.data ?? const <InstallmentPlan>[];
               final next = nextPaylaterDue(wallets, now, plans: plans);
-              final dueCycle = dueThisCycle(wallets, now, plans: plans);
               final walletsById = {for (final w in paylater) w.id: w};
               final forecast = buildUpcomingBillsForecast(
                 plans,
                 walletsById,
                 now,
               );
+              final dueSummary = heroDueSummary(
+                wallets,
+                now,
+                plans: plans,
+                forecast: forecast,
+              );
               return StreamBuilder<List<TransactionWithDetails>>(
-                stream: db.watchTransactionsInRange(monthStart, monthEnd),
+                stream: _monthTxsStream,
                 builder: (context, txSnap) {
                   final monthTxs =
                       txSnap.data ?? const <TransactionWithDetails>[];
@@ -117,7 +150,13 @@ class _PaylaterDashboardScreenState
                   return ListView(
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
                     children: [
-                      _heroCard(outstanding, dueCycle, ratio, hidden),
+                      _heroCard(
+                        outstanding,
+                        dueSummary,
+                        ratio,
+                        availableCredit,
+                        hidden,
+                      ),
                       const SizedBox(height: 12),
                       if (next != null) ...[
                         _nextDueCard(
@@ -131,13 +170,20 @@ class _PaylaterDashboardScreenState
                         const SizedBox(height: 12),
                       ],
                       if (forecast.isNotEmpty) ...[
-                        _upcomingBillsSection(forecast, hidden),
+                        _upcomingBillsSection(
+                          forecast,
+                          plans,
+                          walletsById,
+                          wallets,
+                          now,
+                          hidden,
+                        ),
                         const SizedBox(height: 12),
                       ],
                       _SectionLabel(l10n.paylaterProviders),
                       const SizedBox(height: 8),
                       for (final w in paylater) ...[
-                        _providerCard(w, plans, now, hidden),
+                        _providerCard(w, plans, wallets, now, hidden),
                         const SizedBox(height: 8),
                       ],
                       const SizedBox(height: 12),
@@ -211,9 +257,18 @@ class _PaylaterDashboardScreenState
     );
   }
 
-  Widget _heroCard(int outstanding, int dueCycle, double? ratio, bool hidden) {
+  Widget _heroCard(
+    int outstanding,
+    ({int amount, DateTime? fallbackMonth}) dueSummary,
+    double? ratio,
+    int? availableCredit,
+    bool hidden,
+  ) {
     final l10n = AppLocalizations.of(context)!;
     String m(int v) => hidden ? maskMoneyText(formatMoney(v)) : formatMoney(v);
+    final dueLabel = dueSummary.fallbackMonth == null
+        ? l10n.paylaterDueThisCycle
+        : l10n.paylaterDueInMonth(formatMonthYear(dueSummary.fallbackMonth!));
     return GlassCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -232,16 +287,18 @@ class _PaylaterDashboardScreenState
           ),
           const SizedBox(height: 12),
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                child: _heroStat(l10n.paylaterDueThisCycle, m(dueCycle)),
-              ),
+              Expanded(child: _heroStat(dueLabel, m(dueSummary.amount))),
               Expanded(
                 child: _heroStat(
                   l10n.paylaterLimitUsedLabel,
                   ratio == null
                       ? l10n.paylaterNoLimitSet
                       : '${(ratio * 100).round()}%',
+                  subtitle: availableCredit == null
+                      ? null
+                      : l10n.paylaterAvailableCredit(m(availableCredit)),
                 ),
               ),
             ],
@@ -251,7 +308,7 @@ class _PaylaterDashboardScreenState
     );
   }
 
-  Widget _heroStat(String label, String value) {
+  Widget _heroStat(String label, String value, {String? subtitle}) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -265,6 +322,13 @@ class _PaylaterDashboardScreenState
             fontWeight: FontWeight.w700,
           ),
         ),
+        if (subtitle != null) ...[
+          const SizedBox(height: 2),
+          Text(
+            subtitle,
+            style: TextStyle(color: context.textMuted, fontSize: 11),
+          ),
+        ],
       ],
     );
   }
@@ -335,7 +399,14 @@ class _PaylaterDashboardScreenState
     );
   }
 
-  Widget _upcomingBillsSection(List<UpcomingBillBucket> buckets, bool hidden) {
+  Widget _upcomingBillsSection(
+    List<UpcomingBillBucket> buckets,
+    List<InstallmentPlan> plans,
+    Map<int, Wallet> walletsById,
+    List<Wallet> allWallets,
+    DateTime now,
+    bool hidden,
+  ) {
     final l10n = AppLocalizations.of(context)!;
     String m(int v) => hidden ? maskMoneyText(formatMoney(v)) : formatMoney(v);
     return Column(
@@ -350,8 +421,19 @@ class _PaylaterDashboardScreenState
               for (var i = 0; i < buckets.length; i++) ...[
                 if (i > 0) const SizedBox(width: 8),
                 ConstrainedBox(
-                  constraints: const BoxConstraints(minWidth: 132),
+                  constraints: const BoxConstraints(minWidth: 136),
                   child: GlassCard(
+                    onTap: () {
+                      Haptics.select();
+                      _showUpcomingBucketSheet(
+                        buckets[i],
+                        plans,
+                        walletsById,
+                        allWallets,
+                        now,
+                        hidden,
+                      );
+                    },
                     padding: const EdgeInsets.symmetric(
                       horizontal: 14,
                       vertical: 12,
@@ -361,19 +443,32 @@ class _PaylaterDashboardScreenState
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          buckets[i].isOverdue
-                              ? l10n.paylaterOverdue
-                              : formatMonthYear(buckets[i].month),
-                          style: TextStyle(
-                            color: buckets[i].isOverdue
-                                ? context.expense
-                                : context.textMuted,
-                            fontSize: 12,
-                            fontWeight: buckets[i].isOverdue
-                                ? FontWeight.w700
-                                : FontWeight.w600,
-                          ),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              buckets[i].isOverdue
+                                  ? l10n.paylaterOverdue
+                                  : formatMonthYear(buckets[i].month),
+                              style: TextStyle(
+                                color: buckets[i].isOverdue
+                                    ? context.expense
+                                    : context.textMuted,
+                                fontSize: 12,
+                                fontWeight: buckets[i].isOverdue
+                                    ? FontWeight.w700
+                                    : FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              size: 14,
+                              color: buckets[i].isOverdue
+                                  ? context.expense
+                                  : context.textMuted,
+                            ),
+                          ],
                         ),
                         const SizedBox(height: 4),
                         Text(
@@ -404,36 +499,250 @@ class _PaylaterDashboardScreenState
     );
   }
 
+  Future<void> _showUpcomingBucketSheet(
+    UpcomingBillBucket bucket,
+    List<InstallmentPlan> plans,
+    Map<int, Wallet> walletsById,
+    List<Wallet> allWallets,
+    DateTime now,
+    bool hidden,
+  ) async {
+    final entries = upcomingBillEntriesForBucket(
+      bucket,
+      plans,
+      walletsById,
+      now,
+    );
+    if (entries.isEmpty) return;
+    String m(int v) => hidden ? maskMoneyText(formatMoney(v)) : formatMoney(v);
+    final selectedToPay = await showModalBottomSheet<UpcomingBillEntry>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) {
+        final l10n = AppLocalizations.of(ctx)!;
+        final title = bucket.isOverdue
+            ? l10n.paylaterOverdue
+            : formatMonthYear(bucket.month);
+        return DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.55,
+          minChildSize: 0.35,
+          maxChildSize: 0.85,
+          builder: (ctx, scrollController) => Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            title,
+                            style: TextStyle(
+                              color: bucket.isOverdue
+                                  ? ctx.expense
+                                  : ctx.textPrimary,
+                              fontSize: 18,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${m(bucket.amount)} · ${l10n.paylaterBillCount(bucket.installmentCount)}',
+                            style: TextStyle(
+                              color: ctx.textMuted,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              Expanded(
+                child: ListView.separated(
+                  controller: scrollController,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 8,
+                  ),
+                  itemCount: entries.length,
+                  separatorBuilder: (_, _) => const Divider(height: 1),
+                  itemBuilder: (ctx, i) {
+                    final e = entries[i];
+                    final subtitleParts = <String>[
+                      if (e.wallet != null) e.wallet!.name,
+                      l10n.paylaterInstallmentOf(
+                        e.installmentIndex + 1,
+                        e.plan.totalCount,
+                      ),
+                      formatDate(e.dueDate),
+                    ];
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  e.plan.name,
+                                  style: TextStyle(
+                                    color: ctx.textPrimary,
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  subtitleParts.join(' · '),
+                                  style: TextStyle(
+                                    color: ctx.textMuted,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(
+                                m(e.amount),
+                                style: TextStyle(
+                                  color: ctx.textPrimary,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              if (e.isNextPayable)
+                                TextButton(
+                                  style: TextButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 2,
+                                    ),
+                                    minimumSize: Size.zero,
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  onPressed: () => Navigator.of(ctx).pop(e),
+                                  child: Text(l10n.paylaterPayBill),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    if (selectedToPay != null && mounted) {
+      await _payInstallments(
+        selectedToPay.plan,
+        selectedToPay.wallet,
+        allWallets,
+        count: 1,
+      );
+    }
+  }
+
   /// The payer picker shared by every payment flow on this screen.
   /// Shows the no-payer snack and returns null when there is no
-  /// non-paylater wallet to pay from.
-  Future<Wallet?> _pickPayer(List<Wallet> allWallets) async {
+  /// non-paylater wallet to pay from. Warns and asks for confirmation when the
+  /// chosen wallet's balance is below [requiredAmount].
+  Future<Wallet?> _pickPayer(
+    List<Wallet> allWallets, {
+    int? requiredAmount,
+  }) async {
     final payers = allWallets.where((w) => w.kind != 'paylater').toList();
     if (payers.isEmpty) {
       _snack(AppLocalizations.of(context)!.paylaterNeedPayer);
       return null;
     }
-    return showDialog<Wallet>(
+    final picked = await showDialog<Wallet>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(AppLocalizations.of(context)!.paylaterPayFrom),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final p in payers)
-              ListTile(
-                title: Text(p.name),
-                trailing: Text(
-                  ref.read(balanceHiddenProvider)
-                      ? maskMoneyText(formatMoney(p.balance))
-                      : formatMoney(p.balance),
-                ),
-                onTap: () => Navigator.of(context).pop(p),
-              ),
-          ],
-        ),
-      ),
+      builder: (ctx) {
+        final l10n = AppLocalizations.of(ctx)!;
+        final hidden = ref.read(balanceHiddenProvider);
+        return AlertDialog(
+          title: Text(l10n.paylaterPayFrom),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final p in payers) ...[
+                  Builder(
+                    builder: (tileCtx) {
+                      final insufficient =
+                          requiredAmount != null && p.balance < requiredAmount;
+                      return ListTile(
+                        title: Text(p.name),
+                        subtitle: insufficient
+                            ? Text(
+                                l10n.paylaterInsufficientBalance,
+                                style: TextStyle(
+                                  color: tileCtx.warning,
+                                  fontSize: 12,
+                                ),
+                              )
+                            : null,
+                        trailing: Text(
+                          hidden
+                              ? maskMoneyText(formatMoney(p.balance))
+                              : formatMoney(p.balance),
+                          style: insufficient
+                              ? TextStyle(color: tileCtx.warning)
+                              : null,
+                        ),
+                        onTap: () => Navigator.of(ctx).pop(p),
+                      );
+                    },
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
+      },
     );
+    if (picked == null || !mounted) return null;
+    if (requiredAmount != null && picked.balance < requiredAmount) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) {
+          final l10n = AppLocalizations.of(ctx)!;
+          return AlertDialog(
+            title: Text(l10n.paylaterInsufficientBalanceTitle),
+            content: Text(l10n.paylaterInsufficientBalanceConfirm(picked.name)),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: Text(l10n.commonCancel),
+              ),
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: Text(l10n.paylaterPayAnyway),
+              ),
+            ],
+          );
+        },
+      );
+      if (confirmed != true) return null;
+    }
+    return picked;
   }
 
   /// Pays what the Next due card shows: the installments falling due
@@ -457,7 +766,7 @@ class _PaylaterDashboardScreenState
       return;
     }
     if (group != null) {
-      final payer = await _pickPayer(allWallets);
+      final payer = await _pickPayer(allWallets, requiredAmount: group.amount);
       if (payer == null || !mounted) return;
       Haptics.medium();
       // One transaction for the whole group: every installment due
@@ -483,12 +792,12 @@ class _PaylaterDashboardScreenState
       });
       await _refreshDueReminder(wallet.id);
       if (!mounted) return;
-      _snack(l10n.paylaterPaidTo(formatMoney(group.amount), wallet.name));
+      _snack(l10n.paylaterPaidTo(_formatForSnack(group.amount), wallet.name));
       return;
     }
     final amount = paylaterOutstanding(wallet);
     if (amount <= 0) return;
-    final payer = await _pickPayer(allWallets);
+    final payer = await _pickPayer(allWallets, requiredAmount: amount);
     if (payer == null || !mounted) return;
     Haptics.medium();
     await db.addTransfer(
@@ -499,7 +808,7 @@ class _PaylaterDashboardScreenState
     );
     await _refreshDueReminder(wallet.id);
     if (!mounted) return;
-    _snack(l10n.paylaterPaidTo(formatMoney(amount), wallet.name));
+    _snack(l10n.paylaterPaidTo(_formatForSnack(amount), wallet.name));
   }
 
   /// Reschedules the wallet's due reminder with its current outstanding
@@ -656,7 +965,7 @@ class _PaylaterDashboardScreenState
     if (steps <= 0) return;
     final totalToPay = multiInstallmentAmount(p, steps);
     if (totalToPay <= 0) return;
-    final payer = await _pickPayer(allWallets);
+    final payer = await _pickPayer(allWallets, requiredAmount: totalToPay);
     if (payer == null || !mounted) return;
     Haptics.medium();
     // One transaction: the money moves and the counter advances
@@ -683,39 +992,41 @@ class _PaylaterDashboardScreenState
     });
     await _refreshDueReminder(planWallet.id);
     if (!mounted) return;
+    final formatted = _formatForSnack(totalToPay);
     if (steps == 1) {
-      _snack(l10n.paylaterPaidInstallment(formatMoney(totalToPay), p.name));
+      _snack(l10n.paylaterPaidInstallment(formatted, p.name));
     } else if (steps == remainingCount) {
-      _snack(l10n.paylaterPaidOffPlan(formatMoney(totalToPay), p.name));
+      _snack(l10n.paylaterPaidOffPlan(formatted, p.name));
     } else {
-      _snack(
-        l10n.paylaterPaidMultipleInstallments(
-          formatMoney(totalToPay),
-          steps,
-          p.name,
-        ),
-      );
+      _snack(l10n.paylaterPaidMultipleInstallments(formatted, steps, p.name));
     }
   }
 
   Widget _providerCard(
     Wallet w,
     List<InstallmentPlan> plans,
+    List<Wallet> allWallets,
     DateTime now,
     bool hidden,
   ) {
     final l10n = AppLocalizations.of(context)!;
     String m(int v) => hidden ? maskMoneyText(formatMoney(v)) : formatMoney(v);
     final outstanding = paylaterOutstanding(w);
-    final ratio = w.creditLimit != null && w.creditLimit! > 0
+    final hasLimit = w.creditLimit != null && w.creditLimit! > 0;
+    final ratio = hasLimit
         ? (outstanding / w.creditLimit!).clamp(0.0, 1.0)
+        : null;
+    final available = hasLimit
+        ? (w.creditLimit! - outstanding).clamp(0, w.creditLimit!)
         : null;
     final group = dueInstallmentGroup(plans, w);
     final due = group?.dueDate ?? walletNextDueDate(w, now);
     final nextAmount = group?.amount;
     final hasDue = group != null || outstanding > 0;
-    final badge =
-        (!hasDue || due == null) ? null : _dueBadge(classifyDueDate(due, now));
+    final canPay = (nextAmount ?? outstanding) > 0;
+    final badge = (!hasDue || due == null)
+        ? null
+        : _dueBadge(classifyDueDate(due, now));
     return GlassCard(
       onTap: () {
         Haptics.select();
@@ -751,11 +1062,24 @@ class _PaylaterDashboardScreenState
           ),
           const SizedBox(height: 8),
           if (ratio != null) ...[
-            _LimitBar(ratio: ratio),
+            _LimitBar(ratio: ratio, colorByUtilization: true),
             const SizedBox(height: 4),
-            Text(
-              l10n.paylaterOfLimitUsed(m(w.creditLimit!), m(outstanding)),
-              style: TextStyle(color: context.textMuted, fontSize: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    l10n.paylaterOfLimitUsed(m(w.creditLimit!), m(outstanding)),
+                    style: TextStyle(color: context.textMuted, fontSize: 12),
+                  ),
+                ),
+                if (available != null) ...[
+                  const SizedBox(width: 8),
+                  Text(
+                    l10n.paylaterAvailableCredit(m(available)),
+                    style: TextStyle(color: context.textMuted, fontSize: 11),
+                  ),
+                ],
+              ],
             ),
           ] else
             Text(
@@ -778,9 +1102,21 @@ class _PaylaterDashboardScreenState
                   style: TextStyle(color: context.textMuted, fontSize: 12),
                 ),
               ),
-              if (badge != null) ...[
-                const SizedBox(width: 8),
-                badge,
+              if (badge != null) ...[const SizedBox(width: 8), badge],
+              if (canPay) ...[
+                const SizedBox(width: 4),
+                TextButton(
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: () => _payDue(w, allWallets),
+                  child: Text(l10n.paylaterPayBill),
+                ),
               ],
             ],
           ),
@@ -871,13 +1207,13 @@ class _PaylaterDashboardScreenState
           const SizedBox(height: 10),
           AnimatedSize(
             duration: MediaQuery.disableAnimationsOf(context)
-                ? Duration.zero
+                ? const Duration(milliseconds: 1)
                 : AppMotion.normal,
             curve: AppMotion.enter,
             alignment: Alignment.topCenter,
             child: AnimatedSwitcher(
               duration: MediaQuery.disableAnimationsOf(context)
-                  ? Duration.zero
+                  ? const Duration(milliseconds: 1)
                   : AppMotion.normal,
               switchInCurve: AppMotion.enter,
               switchOutCurve: AppMotion.exit,
@@ -996,102 +1332,99 @@ class _PaylaterDashboardScreenState
     // Tapping the card opens the plan's history: its purchase plus
     // every installment payment. The buttons inside still win their
     // own taps.
-    return InkWell(
-      borderRadius: BorderRadius.circular(24),
-      onTap: () => _showPlanHistory(p),
-      child: GlassCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    p.name,
-                    style: TextStyle(
-                      color: context.textPrimary,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                    ),
+    return GlassCard(
+      onTap: () {
+        Haptics.select();
+        _showPlanHistory(p);
+      },
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  p.name,
+                  style: TextStyle(
+                    color: context.textPrimary,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
-                Text(
-                  l10n.paylaterRemainingLeft(m(planRemaining(p))),
-                  style: TextStyle(color: context.textMuted, fontSize: 12),
-                ),
-              ],
-            ),
-            if (wallet != null || badge != null) ...[
-              const SizedBox(height: 2),
-              Row(
-                children: [
-                  if (wallet != null)
-                    Expanded(
-                      child: Text(
-                        wallet.name,
-                        style: TextStyle(
-                          color: context.textMuted,
-                          fontSize: 12,
-                        ),
-                      ),
-                    )
-                  else
-                    const Spacer(),
-                  ?badge,
-                ],
+              ),
+              Text(
+                l10n.paylaterRemainingLeft(m(planRemaining(p))),
+                style: TextStyle(color: context.textMuted, fontSize: 12),
               ),
             ],
-            const SizedBox(height: 8),
-            _LimitBar(ratio: planProgress(p)),
-            const SizedBox(height: 4),
+          ),
+          if (wallet != null || badge != null) ...[
+            const SizedBox(height: 2),
             Row(
               children: [
-                Expanded(
-                  child: Text(
-                    due == null
-                        ? l10n.paylaterPlanProgress(
-                            m(p.installmentAmount),
-                            p.paidCount,
-                            p.totalCount,
-                          )
-                        : l10n.paylaterPlanProgressDue(
-                            m(p.installmentAmount),
-                            formatDate(due),
-                            p.paidCount,
-                            p.totalCount,
-                          ),
-                    style: TextStyle(color: context.textMuted, fontSize: 12),
-                  ),
-                ),
-                if (!complete)
-                  TextButton(
-                    onPressed: () =>
-                        _onTapPayPlan(p, wallet, allWallets, hidden),
-                    child: Text(l10n.paylaterPayInstallment),
+                if (wallet != null)
+                  Expanded(
+                    child: Text(
+                      wallet.name,
+                      style: TextStyle(color: context.textMuted, fontSize: 12),
+                    ),
                   )
                 else
-                  Text(
-                    l10n.paylaterComplete,
-                    style: TextStyle(
-                      color: context.income,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                IconButton(
-                  tooltip: l10n.paylaterEditPlan,
-                  icon: const Icon(Icons.edit_outlined, size: 20),
-                  onPressed: () => _editPlanSheet(p, wallet),
-                ),
-                IconButton(
-                  tooltip: l10n.paylaterDeletePlan,
-                  icon: const Icon(Icons.delete_outline, size: 20),
-                  onPressed: () => _confirmDeletePlan(p),
-                ),
+                  const Spacer(),
+                ?badge,
               ],
             ),
           ],
-        ),
+          const SizedBox(height: 8),
+          _LimitBar(ratio: planProgress(p)),
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  due == null
+                      ? l10n.paylaterPlanProgress(
+                          m(p.installmentAmount),
+                          p.paidCount,
+                          p.totalCount,
+                        )
+                      : l10n.paylaterPlanProgressDue(
+                          m(p.installmentAmount),
+                          formatDate(due),
+                          p.paidCount,
+                          p.totalCount,
+                        ),
+                  style: TextStyle(color: context.textMuted, fontSize: 12),
+                ),
+              ),
+              if (!complete)
+                TextButton(
+                  onPressed: () =>
+                      _onTapPayPlan(p, wallet, allWallets, hidden),
+                  child: Text(l10n.paylaterPayInstallment),
+                )
+              else
+                Text(
+                  l10n.paylaterComplete,
+                  style: TextStyle(
+                    color: context.income,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              IconButton(
+                tooltip: l10n.paylaterEditPlan,
+                icon: const Icon(Icons.edit_outlined, size: 20),
+                onPressed: () => _editPlanSheet(p, wallet),
+              ),
+              IconButton(
+                tooltip: l10n.paylaterDeletePlan,
+                icon: const Icon(Icons.delete_outline, size: 20),
+                onPressed: () => _confirmDeletePlan(p),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -1396,7 +1729,14 @@ class _PaylaterDashboardScreenState
     var syncedPaid = false;
     final saved = await showSnackSheet<bool>(
       context,
-      (context) => StatefulBuilder(
+      (context) => _DisposableScope(
+        onDispose: () {
+          nameCtrl.dispose();
+          totalCtrl.dispose();
+          customCtrl.dispose();
+          monthlyCtrl.dispose();
+        },
+        child: StatefulBuilder(
         builder: (context, setSheetState) => FormSheet(
           title: AppLocalizations.of(context)!.paylaterEditPlanTitle,
           actionLabel: AppLocalizations.of(context)!.commonSave,
@@ -1751,6 +2091,7 @@ class _PaylaterDashboardScreenState
           ],
         ),
       ),
+      ),
     );
     if (saved == true && mounted) {
       _snack(AppLocalizations.of(context)!.paylaterPlanUpdated);
@@ -1771,7 +2112,14 @@ class _PaylaterDashboardScreenState
     int? selectedCategoryId;
     final saved = await showSnackSheet<bool>(
       context,
-      (context) => StatefulBuilder(
+      (context) => _DisposableScope(
+        onDispose: () {
+          nameCtrl.dispose();
+          totalCtrl.dispose();
+          customCtrl.dispose();
+          monthlyCtrl.dispose();
+        },
+        child: StatefulBuilder(
         builder: (context, setSheetState) {
           final selectedWallet = paylater.firstWhere(
             (w) => w.id == selectedWalletId,
@@ -2096,6 +2444,7 @@ class _PaylaterDashboardScreenState
           );
         },
       ),
+      ),
     );
     if (saved == true && mounted) {
       _snack(AppLocalizations.of(context)!.paylaterPlanAdded);
@@ -2183,32 +2532,54 @@ class _SectionLabel extends StatelessWidget {
   }
 }
 
-/// Horizontal used-vs-limit bar. [ratio] is clamped to 0..1.
+/// Horizontal progress/utilization bar. [ratio] is clamped to 0..1.
+/// When [colorByUtilization] is true, tints amber at >=70% and red at >=90%.
 class _LimitBar extends StatelessWidget {
-  const _LimitBar({required this.ratio});
+  const _LimitBar({required this.ratio, this.colorByUtilization = false});
 
   final double ratio;
+  final bool colorByUtilization;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      height: 8,
-      decoration: BoxDecoration(
-        color: context.textMuted.withValues(alpha: 0.25),
-        borderRadius: BorderRadius.circular(4),
-      ),
-      child: Align(
-        alignment: Alignment.centerLeft,
-        child: FractionallySizedBox(
-          widthFactor: ratio.clamp(0.0, 1.0),
-          child: Container(
-            decoration: BoxDecoration(
-              color: context.accent,
-              borderRadius: BorderRadius.circular(4),
-            ),
-          ),
-        ),
-      ),
+    final clamped = ratio.clamp(0.0, 1.0);
+    final color = colorByUtilization
+        ? clamped >= 0.9
+              ? context.expense
+              : clamped >= 0.7
+              ? context.warning
+              : context.accent
+        : context.accent;
+    return AnimatedProgressBar(
+      value: clamped,
+      color: color,
+      backgroundColor: context.textMuted.withValues(alpha: 0.25),
+      minHeight: 8,
+      borderRadius: 4,
     );
   }
+}
+
+/// Runs [onDispose] only once the route is actually removed from the widget
+/// tree (after its dismiss animation completes), preventing premature disposal
+/// of `TextEditingController`s owned by modal bottom sheets.
+class _DisposableScope extends StatefulWidget {
+  const _DisposableScope({required this.onDispose, required this.child});
+
+  final VoidCallback onDispose;
+  final Widget child;
+
+  @override
+  State<_DisposableScope> createState() => _DisposableScopeState();
+}
+
+class _DisposableScopeState extends State<_DisposableScope> {
+  @override
+  void dispose() {
+    widget.onDispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

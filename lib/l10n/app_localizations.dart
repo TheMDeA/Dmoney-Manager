@@ -4418,6 +4418,54 @@ abstract class AppLocalizations {
   /// **'Pay off all ({count} left)'**
   String paylaterPayOffRemaining(int count);
 
+  /// No description provided for @paylaterDueInMonth.
+  ///
+  /// In en, this message translates to:
+  /// **'Due {month}'**
+  String paylaterDueInMonth(String month);
+
+  /// No description provided for @paylaterAvailableCredit.
+  ///
+  /// In en, this message translates to:
+  /// **'{amount} available'**
+  String paylaterAvailableCredit(String amount);
+
+  /// No description provided for @paylaterInsufficientBalance.
+  ///
+  /// In en, this message translates to:
+  /// **'Insufficient balance'**
+  String get paylaterInsufficientBalance;
+
+  /// No description provided for @paylaterInsufficientBalanceTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Insufficient balance'**
+  String get paylaterInsufficientBalanceTitle;
+
+  /// No description provided for @paylaterInsufficientBalanceConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'{wallet} has less than the payment amount and will go negative. Pay anyway?'**
+  String paylaterInsufficientBalanceConfirm(String wallet);
+
+  /// No description provided for @paylaterPayAnyway.
+  ///
+  /// In en, this message translates to:
+  /// **'Pay anyway'**
+  String get paylaterPayAnyway;
+
+  /// No description provided for @paylaterPayBill.
+  ///
+  /// In en, this message translates to:
+  /// **'Pay bill'**
+  String get paylaterPayBill;
+
+  /// No description provided for @paylaterInstallmentOf.
+  ///
+  /// In en, this message translates to:
+  /// **'Installment {current} of {total}'**
+  String paylaterInstallmentOf(int current, int total);
+
   /// No description provided for @paylaterPayCustomCountLabel.
   ///
   /// In en, this message translates to:

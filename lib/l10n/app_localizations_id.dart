@@ -2616,6 +2616,38 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
+  String paylaterDueInMonth(String month) {
+    return 'Jatuh tempo $month';
+  }
+
+  @override
+  String paylaterAvailableCredit(String amount) {
+    return 'Sisa limit $amount';
+  }
+
+  @override
+  String get paylaterInsufficientBalance => 'Saldo tidak mencukupi';
+
+  @override
+  String get paylaterInsufficientBalanceTitle => 'Saldo tidak mencukupi';
+
+  @override
+  String paylaterInsufficientBalanceConfirm(String wallet) {
+    return 'Saldo $wallet kurang dari nominal tagihan dan akan menjadi minus. Tetap bayar?';
+  }
+
+  @override
+  String get paylaterPayAnyway => 'Tetap bayar';
+
+  @override
+  String get paylaterPayBill => 'Bayar tagihan';
+
+  @override
+  String paylaterInstallmentOf(int current, int total) {
+    return 'Cicilan $current dari $total';
+  }
+
+  @override
   String get paylaterPayCustomCountLabel => 'Bayar beberapa cicilan';
 
   @override
