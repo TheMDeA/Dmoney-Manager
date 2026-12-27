@@ -400,6 +400,12 @@ extension AppDatabaseSync on AppDatabase {
     return row?.cursor;
   }
 
+  /// Loads every stored per-table pull cursor in a single query.
+  Future<Map<String, String?>> allPullCursors() async {
+    final rows = await select(syncPullCursors).get();
+    return {for (final r in rows) r.targetTable: r.cursor};
+  }
+
   /// Stores the per-table pull cursor (upsert by table). A null
   /// cursor clears the row's value; the caller decides the value
   /// — see [SyncPullService] for the skip rule.

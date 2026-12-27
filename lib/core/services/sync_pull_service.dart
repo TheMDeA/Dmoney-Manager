@@ -219,13 +219,21 @@ class SyncPullService {
     }
     final state = await db.select(db.syncState).getSingle();
     final globalStartCursor = state.lastPullCursor;
-    final maps = await PullReferenceMaps.load(db);
-    final serialiserMaps = await SyncReferenceMaps.load(db);
-    final serialiser = SyncSerialiser(
-      db: db,
-      maps: serialiserMaps,
-      ownerId: ownerId!,
-    );
+    // Lazy-loaded on the first non-empty server page so idle pulls
+    // (0 changed rows) perform zero full-table SQLite scans.
+    PullReferenceMaps? maps;
+    SyncSerialiser? serialiser;
+    Future<void> ensureReferenceMapsLoaded() async {
+      if (maps != null && serialiser != null) return;
+      maps = await PullReferenceMaps.load(db);
+      final serialiserMaps = await SyncReferenceMaps.load(db);
+      serialiser = SyncSerialiser(
+        db: db,
+        maps: serialiserMaps,
+        ownerId: ownerId!,
+      );
+    }
+
     final applier = SyncRowApplier(db);
     // Run-level counters for the result (and the global cursor
     // on a clean run); each table keeps its own counters for its
@@ -237,140 +245,238 @@ class SyncPullService {
     var stopped = false;
 
     try {
-      // Pre-load per-table starting cursors once.
-      final startCursors = <String, String?>{};
-      for (final table in _pullTables) {
-        startCursors[table] =
-            await db.pullCursorFor(table) ?? globalStartCursor;
-      }
+      final unifiedRemote =
+          remote is UnifiedKeysetSyncRemote &&
+              (remote as UnifiedKeysetSyncRemote).supportsUnifiedPull
+          ? remote as UnifiedKeysetSyncRemote
+          : null;
 
-      // Parallel first-page prefetch for tables 1..N once `accounts`
-      // succeeds: failing fast on `accounts` avoids blasting 14
-      // requests when offline or auth-expired, while fetching the
-      // remaining 13 tables concurrently cuts idle/incremental sync
-      // from 14× RTT down to ~2× RTT. When `shouldStop` is set (the
-      // bounded launch pull), pull sequentially so it can stop
-      // immediately between any two pages.
-      final keysetRemote =
-          remote is KeysetSyncRemote ? remote as KeysetSyncRemote : null;
-      Map<String, ({List<Map<String, dynamic>>? page, Object? error})>?
-          prefetched;
-
-      for (var tIdx = 0; tIdx < _pullTables.length; tIdx++) {
-        if (stopped) break;
-        final table = _pullTables[tIdx];
-        final tableStartCursor = startCursors[table];
-        c = _PullCounters();
-        currentMerged = false;
-        var tableCursor = tableStartCursor;
-        var offset = 0;
-        var pageCursorTs = tableStartCursor;
+      if (unifiedRemote != null && globalStartCursor != null) {
+        // Unified incremental pull: fetch all changed rows across all
+        // 14 tables in a single HTTP request (ordered by
+        // server_updated_at, table_name, sync_id), then apply each page
+        // locally in parent-before-child table order.
+        var pageCursorTs = globalStartCursor;
+        String? pageCursorTable;
         String? pageCursorSyncId;
         while (true) {
           if (shouldStop?.call() == true) {
             stopped = true;
             break;
           }
-          List<Map<String, dynamic>> page;
-          if (offset == 0 && prefetched != null && prefetched.containsKey(table)) {
-            final res = prefetched[table]!;
-            if (res.error != null) throw res.error!;
-            page = res.page!;
-          } else if (keysetRemote != null) {
-            page = await keysetRemote.pullKeyset(
-              table,
-              afterUpdatedAt: pageCursorTs,
-              afterSyncId: pageCursorSyncId,
-              limit: pageSize,
-            );
-          } else {
-            page = await remote.pull(
-              table,
-              tableStartCursor,
-              offset,
-              pageSize,
-            );
-          }
+          final page = await unifiedRemote.pullAllKeyset(
+            afterUpdatedAt: pageCursorTs,
+            afterTableName: pageCursorTable,
+            afterSyncId: pageCursorSyncId,
+            limit: pageSize,
+          );
           if (page.isEmpty) break;
+          await ensureReferenceMapsLoaded();
           final lastRow = page.last;
-          c.pulled += page.length;
+          totals.pulled += page.length;
+
+          // Group rows by table_name so we apply in strict parent-before-child
+          // order within the transaction.
+          final byTable = <String, List<Map<String, dynamic>>>{};
+          for (final row in page) {
+            final table = row['table_name'] as String?;
+            if (table == null || table.isEmpty) continue;
+            (byTable[table] ??= []).add(row);
+          }
+
           final photoObjectsToDelete = <String>[];
           await db.transaction(() async {
-            final pending = await _pendingSyncIds(table);
-            final ordered = orderPageForApply(table, page);
-            for (final row in ordered) {
-              await _applyPageRow(
-                table,
-                row,
-                maps,
-                serialiser,
-                applier,
-                pending,
-                photoObjectsToDelete,
-                c,
-              );
+            for (final table in _pullTables) {
+              final tableRows = byTable[table];
+              if (tableRows == null || tableRows.isEmpty) continue;
+              final pending = await _pendingSyncIds(table);
+              final ordered = orderPageForApply(table, tableRows);
+              for (final row in ordered) {
+                await _applyPageRow(
+                  table,
+                  row,
+                  maps!,
+                  serialiser!,
+                  applier,
+                  pending,
+                  photoObjectsToDelete,
+                  totals,
+                );
+              }
             }
           });
-          // Storage objects are removed after the page transaction
-          // commits — a rollback above leaves both the row and its
-          // bytes alone for the next pull.
+
           for (final key in photoObjectsToDelete) {
             await _deletePhotoObjectBestEffort(key);
           }
-          // Advance this table's cursor now, not at the end of
-          // the run — a pull that aborts on a later page (or a
-          // later table) keeps this page's progress. The value
-          // may move backward to respect a skipped row revealed
-          // by this page; that only re-fetches this table's own
-          // rows, so it is safe. Best-effort: a failed write
-          // must not fail the pull — the next page (or the next
-          // run) recomputes and retries it.
-          final computed = _computeNewCursor(tableStartCursor, c);
-          if (computed != tableCursor) {
-            try {
-              await db.setPullCursor(table, computed);
-              tableCursor = computed;
-            } catch (_) {
-              // Best-effort: see above.
-            }
-          }
-          onProgress?.call(
-            totals.applied + totals.tombstoned + c.applied + c.tombstoned,
-          );
+          onProgress?.call(totals.applied + totals.tombstoned);
           if (page.length < pageSize) break;
           final rawTs = lastRow['server_updated_at'] as String?;
+          final lastTable = lastRow['table_name'] as String?;
           final lastSyncId = lastRow['sync_id'] as String?;
-          if (rawTs != null && lastSyncId != null) {
+          if (rawTs != null && lastTable != null && lastSyncId != null) {
             pageCursorTs = _canonicalTs(rawTs);
+            pageCursorTable = lastTable;
             pageCursorSyncId = lastSyncId;
+          } else {
+            break;
           }
-          offset += page.length;
         }
-        _mergeInto(totals, c);
-        currentMerged = true;
-        if (tIdx == 0 && !stopped && shouldStop == null && _pullTables.length > 1) {
-          final rest = _pullTables.sublist(1);
-          Future<({List<Map<String, dynamic>>? page, Object? error})> fetchOne(
-            String t,
-          ) async {
-            try {
-              final p = keysetRemote != null
-                  ? await keysetRemote.pullKeyset(
-                      t,
-                      afterUpdatedAt: startCursors[t],
-                      limit: pageSize,
-                    )
-                  : await remote.pull(t, startCursors[t], 0, pageSize);
-              return (page: p, error: null);
-            } catch (e) {
-              return (page: null, error: e);
-            }
+      } else {
+        // Per-table pull (used on first-ever full pull when
+        // globalStartCursor == null so parents always arrive before
+        // children across multi-page libraries, or when the remote
+        // does not implement UnifiedKeysetSyncRemote).
+        final storedCursors = await db.allPullCursors();
+        final startCursors = <String, String?>{};
+        for (final table in _pullTables) {
+          final stored = storedCursors[table];
+          if (stored != null &&
+              globalStartCursor != null &&
+              stored.compareTo(globalStartCursor) < 0) {
+            startCursors[table] = globalStartCursor;
+          } else {
+            startCursors[table] = stored ?? globalStartCursor;
           }
+        }
 
-          final results = await Future.wait([for (final t in rest) fetchOne(t)]);
-          prefetched = {
-            for (var i = 0; i < rest.length; i++) rest[i]: results[i],
-          };
+        // Parallel first-page prefetch for tables 1..N once `accounts`
+        // succeeds: failing fast on `accounts` avoids blasting 14
+        // requests when offline or auth-expired, while fetching the
+        // remaining 13 tables concurrently cuts idle/incremental sync
+        // from 14× RTT down to ~2× RTT. When `shouldStop` is set (the
+        // bounded launch pull), pull sequentially so it can stop
+        // immediately between any two pages.
+        final keysetRemote =
+            remote is KeysetSyncRemote ? remote as KeysetSyncRemote : null;
+        Map<String, ({List<Map<String, dynamic>>? page, Object? error})>?
+            prefetched;
+
+        for (var tIdx = 0; tIdx < _pullTables.length; tIdx++) {
+          if (stopped) break;
+          final table = _pullTables[tIdx];
+          final tableStartCursor = startCursors[table];
+          c = _PullCounters();
+          currentMerged = false;
+          var tableCursor = tableStartCursor;
+          var offset = 0;
+          var pageCursorTs = tableStartCursor;
+          String? pageCursorSyncId;
+          while (true) {
+            if (shouldStop?.call() == true) {
+              stopped = true;
+              break;
+            }
+            List<Map<String, dynamic>> page;
+            if (offset == 0 &&
+                prefetched != null &&
+                prefetched.containsKey(table)) {
+              final res = prefetched[table]!;
+              if (res.error != null) throw res.error!;
+              page = res.page!;
+            } else if (keysetRemote != null) {
+              page = await keysetRemote.pullKeyset(
+                table,
+                afterUpdatedAt: pageCursorTs,
+                afterSyncId: pageCursorSyncId,
+                limit: pageSize,
+              );
+            } else {
+              page = await remote.pull(
+                table,
+                tableStartCursor,
+                offset,
+                pageSize,
+              );
+            }
+            if (page.isEmpty) break;
+            await ensureReferenceMapsLoaded();
+            final lastRow = page.last;
+            c.pulled += page.length;
+            final photoObjectsToDelete = <String>[];
+            await db.transaction(() async {
+              final pending = await _pendingSyncIds(table);
+              final ordered = orderPageForApply(table, page);
+              for (final row in ordered) {
+                await _applyPageRow(
+                  table,
+                  row,
+                  maps!,
+                  serialiser!,
+                  applier,
+                  pending,
+                  photoObjectsToDelete,
+                  c,
+                );
+              }
+            });
+            // Storage objects are removed after the page transaction
+            // commits — a rollback above leaves both the row and its
+            // bytes alone for the next pull.
+            for (final key in photoObjectsToDelete) {
+              await _deletePhotoObjectBestEffort(key);
+            }
+            // Advance this table's cursor now, not at the end of
+            // the run — a pull that aborts on a later page (or a
+            // later table) keeps this page's progress. The value
+            // may move backward to respect a skipped row revealed
+            // by this page; that only re-fetches this table's own
+            // rows, so it is safe. Best-effort: a failed write
+            // must not fail the pull — the next page (or the next
+            // run) recomputes and retries it.
+            final computed = _computeNewCursor(tableStartCursor, c);
+            if (computed != tableCursor) {
+              try {
+                await db.setPullCursor(table, computed);
+                tableCursor = computed;
+              } catch (_) {
+                // Best-effort: see above.
+              }
+            }
+            onProgress?.call(
+              totals.applied + totals.tombstoned + c.applied + c.tombstoned,
+            );
+            if (page.length < pageSize) break;
+            final rawTs = lastRow['server_updated_at'] as String?;
+            final lastSyncId = lastRow['sync_id'] as String?;
+            if (rawTs != null && lastSyncId != null) {
+              pageCursorTs = _canonicalTs(rawTs);
+              pageCursorSyncId = lastSyncId;
+            }
+            offset += page.length;
+          }
+          _mergeInto(totals, c);
+          currentMerged = true;
+          if (tIdx == 0 &&
+              !stopped &&
+              shouldStop == null &&
+              _pullTables.length > 1) {
+            final rest = _pullTables.sublist(1);
+            Future<({List<Map<String, dynamic>>? page, Object? error})>
+                fetchOne(
+              String t,
+            ) async {
+              try {
+                final p = keysetRemote != null
+                    ? await keysetRemote.pullKeyset(
+                        t,
+                        afterUpdatedAt: startCursors[t],
+                        limit: pageSize,
+                      )
+                    : await remote.pull(t, startCursors[t], 0, pageSize);
+                return (page: p, error: null);
+              } catch (e) {
+                return (page: null, error: e);
+              }
+            }
+
+            final results = await Future.wait([
+              for (final t in rest) fetchOne(t),
+            ]);
+            prefetched = {
+              for (var i = 0; i < rest.length; i++) rest[i]: results[i],
+            };
+          }
         }
       }
     } catch (e) {

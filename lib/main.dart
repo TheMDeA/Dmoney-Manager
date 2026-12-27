@@ -89,6 +89,7 @@ Future<void> main() async {
     // trigger cycle's own pull for the whole remaining library
     // on a slow connection, doubling the timeout risk.
     var launchPullStopped = false;
+    var launchPullClean = false;
     if (!pullSettled) {
       try {
         final pullResult = await syncOrchestrator
@@ -104,6 +105,7 @@ Future<void> main() async {
           );
         } else {
           pullSettled = true;
+          launchPullClean = !pullResult.notSignedIn && err == null;
         }
       } on TimeoutException {
         launchPullStopped = true;
@@ -138,6 +140,6 @@ Future<void> main() async {
     } catch (e) {
       debugPrint('Paylater reminder sync failed: $e');
     }
-    syncTriggers.start();
+    syncTriggers.start(skipInitialPull: launchPullClean);
   });
 }

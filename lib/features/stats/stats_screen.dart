@@ -88,6 +88,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
   // worth, _cashMonthlyStream feeds the bars and the net-savings trend.
   // Broadcast: _monthlyStream is also listened to by the net-worth card,
   // _walletsStream by the overview and the net-worth card.
+  ({AppDatabase db, int? accountId})? _accountStreamsKey;
   late Stream<List<MonthlyTotal>> _monthlyStream;
   late Stream<List<MonthlyTotal>> _cashMonthlyStream;
   late Stream<List<Wallet>> _walletsStream;
@@ -107,15 +108,44 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
       : StatsPeriod.yearly(DateTime(_period.anchor.year));
 
   void _bindStreams(AppDatabase db, int? accountId) {
+    final now = DateTime.now();
+
+    // 1. Account-scoped streams: independent of the selected date filter,
+    // so tapping < / > to browse periods never tears down or re-scans
+    // categories, wallets, 12-month rollups, or the full-table yearly summary.
+    final accountKey = (db: db, accountId: accountId);
+    if (_accountStreamsKey != accountKey) {
+      _accountStreamsKey = accountKey;
+      final yearStart = DateTime(now.year, now.month - 11);
+      final yearEnd = DateTime(
+        now.year,
+        now.month + 1,
+      ).subtract(const Duration(seconds: 1));
+      _categoriesStream = db.watchCategories();
+      _walletsStream = db.watchWallets(accountId: accountId).asBroadcastStream();
+      _monthlyStream = db
+          .watchMonthlyKindTotals(yearStart, yearEnd, accountId: accountId)
+          .asBroadcastStream();
+      _cashMonthlyStream = db.watchCashMonthlyKindTotals(
+        yearStart,
+        yearEnd,
+        accountId: accountId,
+      );
+      _yearlyStream = db.watchCashYearlyTotals(accountId: accountId);
+    }
+
+    // 2. Year/All-scoped streams for the Averages card.
     final avgPeriod = _averagesPeriod;
     final avgKey = (db: db, period: avgPeriod, accountId: accountId);
     if (_avgStreamsKey != avgKey) {
       _avgStreamsKey = avgKey;
-      _avgKindStream = db.watchCashKindTotals(
-        avgPeriod.from,
-        avgPeriod.to,
-        accountId: accountId,
-      );
+      _avgKindStream = db
+          .watchCashKindTotals(
+            avgPeriod.from,
+            avgPeriod.to,
+            accountId: accountId,
+          )
+          .asBroadcastStream();
       _avgMetricsStream = db.watchCashPeriodMetrics(
         avgPeriod.from,
         avgPeriod.to,
@@ -123,18 +153,13 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
       );
     }
 
+    // 3. Period-scoped streams: re-bound only when the viewed period changes.
     final key = (db: db, period: _period, accountId: accountId);
     if (_streamsKey == key) return;
     _streamsKey = key;
     final periodStart = _period.from;
     final periodEnd = _period.to;
     final prev = _period.previous;
-    final now = DateTime.now();
-    final yearStart = DateTime(now.year, now.month - 11);
-    final yearEnd = DateTime(
-      now.year,
-      now.month + 1,
-    ).subtract(const Duration(seconds: 1));
     _donutStream = db.watchCashCategoryExpenseTotals(
       periodStart,
       periodEnd,
@@ -147,21 +172,13 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
             prev.to,
             accountId: accountId,
           );
-    _categoriesStream = db.watchCategories();
-    _monthlyStream = db
-        .watchMonthlyKindTotals(yearStart, yearEnd, accountId: accountId)
-        .asBroadcastStream();
-    _cashMonthlyStream = db.watchCashMonthlyKindTotals(
-      yearStart,
-      yearEnd,
-      accountId: accountId,
-    );
-    _walletsStream = db.watchWallets(accountId: accountId).asBroadcastStream();
-    _cashKindStream = db.watchCashKindTotals(
-      periodStart,
-      periodEnd,
-      accountId: accountId,
-    );
+    _cashKindStream = _period == avgPeriod
+        ? _avgKindStream
+        : db.watchCashKindTotals(
+            periodStart,
+            periodEnd,
+            accountId: accountId,
+          );
     _afterStream = _period.kind == StatsPeriodKind.all || !periodEnd.isBefore(now)
         ? Stream<List<KindTotal>>.value(const <KindTotal>[])
         : db.watchCashKindTotals(
@@ -169,7 +186,6 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
             now,
             accountId: accountId,
           );
-    _yearlyStream = db.watchCashYearlyTotals(accountId: accountId);
   }
 
   void _triggerMonthSlide(int dir) {

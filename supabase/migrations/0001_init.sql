@@ -77,6 +77,10 @@ revoke all on table public.sync_records from anon;
 create index if not exists idx_sync_records_owner_table_updated
   on public.sync_records (owner_id, table_name, server_updated_at, sync_id);
 
+-- Composite index for RLS + unified cross-table incremental keyset pull
+create index if not exists idx_sync_records_owner_updated
+  on public.sync_records (owner_id, server_updated_at, table_name, sync_id);
+
 -- Partial index for fast live-row counts in the first-run sync preview
 create index if not exists idx_sync_records_owner_table_live
   on public.sync_records (owner_id, table_name)

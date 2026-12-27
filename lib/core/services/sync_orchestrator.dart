@@ -106,7 +106,8 @@ class SyncOrchestrator {
   /// wrapping [SupabaseSyncRemote]; tests pass a fake remote instead.
   /// Only invoked once a cycle has confirmed a signed-in user.
   final SyncRemote Function() _remoteFactory;
-  SyncRemote get remote => _remoteFactory();
+  SyncRemote? _cachedRemote;
+  SyncRemote get remote => _cachedRemote ??= _remoteFactory();
 
   SyncPrefsService? _prefsService;
   SyncDeviceService? _deviceService;
@@ -203,7 +204,7 @@ class SyncOrchestrator {
   /// already in flight. Returns a no-op if an exclusive operation
   /// (onboarding restore, migration, reset) is in progress. Never
   /// throws for remote failures.
-  Future<SyncCycleResult> syncNow() {
+  Future<SyncCycleResult> syncNow({bool skipPull = false}) {
     if (_exclusive != null) {
       return Future.value(
         const SyncCycleResult(
@@ -214,7 +215,7 @@ class SyncOrchestrator {
     }
     final running = _running;
     if (running != null) return running;
-    final future = _runCycle();
+    final future = _runCycle(skipPull: skipPull);
     _running = future;
     future.whenComplete(() {
       if (identical(_running, future)) _running = null;
@@ -222,7 +223,7 @@ class SyncOrchestrator {
     return future;
   }
 
-  Future<SyncCycleResult> _runCycle() async {
+  Future<SyncCycleResult> _runCycle({bool skipPull = false}) async {
     final stopwatch = Stopwatch()..start();
     final ownerId = currentUserId;
     if (ownerId == null) return const SyncCycleResult.signedOut();
@@ -284,14 +285,18 @@ class SyncOrchestrator {
       push = SyncPushResult(error: e);
     }
     SyncPullResult pull;
-    try {
-      pull = await SyncPullService(
-        db: db,
-        remote: remote,
-        ownerId: ownerId,
-      ).pullNow();
-    } catch (e) {
-      pull = SyncPullResult(error: e);
+    if (skipPull) {
+      pull = const SyncPullResult();
+    } else {
+      try {
+        pull = await SyncPullService(
+          db: db,
+          remote: remote,
+          ownerId: ownerId,
+        ).pullNow();
+      } catch (e) {
+        pull = SyncPullResult(error: e);
+      }
     }
     // Prefs and heartbeat are best-effort and independent of each
     // other: run them in parallel when the data cycle was clean to

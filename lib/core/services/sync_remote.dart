@@ -188,8 +188,43 @@ abstract interface class KeysetSyncRemote {
   });
 }
 
+/// Optional capability for remotes backed by a unified `sync_records` table
+/// that can pull changed rows across all tables in a single keyset-paginated
+/// query ordered by `(server_updated_at, table_name, sync_id)`. Each returned
+/// row includes its `table_name` key.
+abstract interface class UnifiedKeysetSyncRemote {
+  bool get supportsUnifiedPull;
+
+  Future<List<Map<String, dynamic>>> pullAllKeyset({
+    String? afterUpdatedAt,
+    String? afterTableName,
+    String? afterSyncId,
+    required int limit,
+  });
+}
+
+/// Optional capability for remotes that can upload photo bytes directly from
+/// memory without writing a temporary file to disk.
+abstract interface class BinaryPhotoSyncRemote {
+  Future<void> uploadPhotoBytes(String key, Uint8List bytes);
+}
+
+/// Optional capability for remotes whose [SyncRemote.tombstone] uses an
+/// `UPDATE ... WHERE` (safe no-op when a row is absent) rather than an
+/// `UPSERT`, so [SyncPushService] does not need an N+1 `fetchRow` pre-check
+/// before tombstoning deleted rows.
+abstract interface class SafeTombstoneSyncRemote {
+  bool get supportsSafeTombstone;
+}
+
 /// The real remote, over the Supabase REST client.
-class SupabaseSyncRemote implements SyncRemote, KeysetSyncRemote {
+class SupabaseSyncRemote
+    implements
+        SyncRemote,
+        KeysetSyncRemote,
+        UnifiedKeysetSyncRemote,
+        BinaryPhotoSyncRemote,
+        SafeTombstoneSyncRemote {
   SupabaseSyncRemote([SupabaseClient? client, Duration? requestTimeout])
     : _client = client ?? Supabase.instance.client,
       _requestTimeout = requestTimeout ?? _defaultRequestTimeout;
@@ -302,6 +337,47 @@ class SupabaseSyncRemote implements SyncRemote, KeysetSyncRemote {
   }
 
   @override
+  bool get supportsUnifiedPull => true;
+
+  @override
+  bool get supportsSafeTombstone => true;
+
+  @override
+  Future<List<Map<String, dynamic>>> pullAllKeyset({
+    String? afterUpdatedAt,
+    String? afterTableName,
+    String? afterSyncId,
+    required int limit,
+  }) async {
+    var query = _client.from(recordsTable).select();
+    if (afterUpdatedAt != null) {
+      final ts = DateTime.tryParse(afterUpdatedAt)?.toUtc().toIso8601String() ??
+          afterUpdatedAt;
+      if (afterTableName != null && afterSyncId != null) {
+        final escapedTable =
+            afterTableName.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
+        final escapedId =
+            afterSyncId.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
+        query = query.or(
+          'server_updated_at.gt.$ts,'
+          'and(server_updated_at.eq.$ts,table_name.gt."$escapedTable"),'
+          'and(server_updated_at.eq.$ts,table_name.eq."$escapedTable",sync_id.gt."$escapedId")',
+        );
+      } else {
+        query = query.gt('server_updated_at', ts);
+      }
+    }
+    final data = await _guard(
+      () => query
+          .order('server_updated_at', ascending: true)
+          .order('table_name', ascending: true)
+          .order('sync_id', ascending: true)
+          .limit(limit),
+    );
+    return List<Map<String, dynamic>>.from(data);
+  }
+
+  @override
   Future<void> uploadPhoto(String key, File file) {
     // Uploaded bytes are AES-256-GCM ciphertext (see EncryptedSyncRemote),
     // so contentType is application/octet-stream to match the receipts
@@ -311,6 +387,20 @@ class SupabaseSyncRemote implements SyncRemote, KeysetSyncRemote {
       () => _client.storage.from('receipts').upload(
         key,
         file,
+        fileOptions: const FileOptions(
+          upsert: true,
+          contentType: 'application/octet-stream',
+        ),
+      ),
+    );
+  }
+
+  @override
+  Future<void> uploadPhotoBytes(String key, Uint8List bytes) {
+    return _guard<void>(
+      () => _client.storage.from('receipts').uploadBinary(
+        key,
+        bytes,
         fileOptions: const FileOptions(
           upsert: true,
           contentType: 'application/octet-stream',

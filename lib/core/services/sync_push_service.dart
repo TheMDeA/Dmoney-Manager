@@ -286,6 +286,11 @@ class SyncPushService {
       ]);
       final upserts = <_PendingUpsert>[];
       final tombstones = <SyncOutboxData>[];
+      final safeTombstone =
+          remote is SafeTombstoneSyncRemote &&
+          (remote as SafeTombstoneSyncRemote).supportsSafeTombstone;
+      final immediateAckIds = <int>[];
+      final upsertIndexByKey = <(String, String), int>{};
 
       for (final entry in chunk) {
         // P4: a photo's bytes must be in Storage before its row
@@ -313,15 +318,15 @@ class SyncPushService {
           // Falls through to the generic serialise path below.
         }
         if (entry.op == 'delete') {
-          // Always check whether the server actually holds this row,
-          // even when `sync_pushed` has no hash for it: a row created
-          // on Device A and pulled onto Device B is never in Device B's
-          // `sync_pushed`, so treating `pushedHash == null` as
-          // "never pushed" silently dropped cross-device deletes.
-          //
-          // If the server has no row (either created and deleted
-          // locally before its first push, or wiped on the server),
-          // drop the delete entry without sending a tombstone.
+          if (safeTombstone) {
+            // UPDATE-based tombstone on unified `sync_records` is a safe
+            // no-op if the row doesn't exist on the server, avoiding an
+            // N+1 fetchRow + AES-GCM decrypt round-trip per delete.
+            tombstones.add(entry);
+            continue;
+          }
+          // Legacy UPSERT-based remote: check whether the server actually
+          // holds this row before sending a partial tombstone payload.
           bool serverMissing;
           try {
             serverMissing =
@@ -340,7 +345,7 @@ class SyncPushService {
             serverMissing = false;
           }
           if (serverMissing) {
-            await _ack([entry.id]);
+            immediateAckIds.add(entry.id);
             c.droppedNeverPushed++;
             c.settled++;
           } else {
@@ -357,7 +362,7 @@ class SyncPushService {
             // Stale: the row is gone and no delete entry can follow
             // (deletes always enqueue one). Ack it so it can never
             // block the queue.
-            await _ack([entry.id]);
+            immediateAckIds.add(entry.id);
             c.skippedStale++;
             c.settled++;
           } else {
@@ -382,18 +387,17 @@ class SyncPushService {
           // call, or the server trigger would bump
           // `server_updated_at` and churn every other device's
           // pull cursor for a row that never changed.
-          await _ack([entry.id]);
+          immediateAckIds.add(entry.id);
           c.skippedUnchanged++;
           c.settled++;
           continue;
         }
         final key = (entry.targetTable, entry.syncId);
-        final existingIdx = upserts.indexWhere(
-          (u) => (u.entry.targetTable, u.entry.syncId) == key,
-        );
-        if (existingIdx >= 0) {
+        final existingIdx = upsertIndexByKey[key];
+        if (existingIdx != null) {
           upserts[existingIdx].outboxIds.add(entry.id);
         } else {
+          upsertIndexByKey[key] = upserts.length;
           upserts.add((
             entry: entry,
             outboxIds: [entry.id],
@@ -401,6 +405,9 @@ class SyncPushService {
             hash: hash,
           ));
         }
+      }
+      if (immediateAckIds.isNotEmpty) {
+        await _ack(immediateAckIds);
       }
 
       // Parents before children; self-referencing parents before

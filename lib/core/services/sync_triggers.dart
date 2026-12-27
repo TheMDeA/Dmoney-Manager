@@ -96,7 +96,7 @@ class SyncTriggerService with WidgetsBindingObserver {
   /// Arms the triggers and runs the launch sync (fire-and-forget).
   /// Call once, from a post-frame callback — never before the first
   /// frame, and never twice.
-  void start() {
+  void start({bool skipInitialPull = false}) {
     if (_started) return;
     _started = true;
     WidgetsBinding.instance.addObserver(this);
@@ -134,8 +134,11 @@ class SyncTriggerService with WidgetsBindingObserver {
       }
       _schedule();
     });
-    // Launch sync: runs now (post-frame by the caller).
-    unawaited(_run());
+    // Launch sync: runs now (post-frame by the caller). When the
+    // startup pullOnly() just succeeded cleanly, skip the duplicate
+    // pull while still pushing any local/recurring rows, prefs, and
+    // heartbeat.
+    unawaited(_run(skipPull: skipInitialPull));
   }
 
   /// Stops all triggers. The app-lifetime service never calls this
@@ -191,12 +194,12 @@ class SyncTriggerService with WidgetsBindingObserver {
   /// One cycle, guarded: signed out is a silent no-op, and the
   /// orchestrator never throws for remote failures (they land in
   /// the result). The try/catch covers programming errors only.
-  Future<void> _run() async {
+  Future<void> _run({bool skipPull = false}) async {
     if (orchestrator.currentUserId == null) return;
     _cycleRunning = true;
     SyncCycleResult? result;
     try {
-      result = await orchestrator.syncNow();
+      result = await orchestrator.syncNow(skipPull: skipPull);
     } catch (_) {
       // Never crash the app from a background trigger.
       result = null;

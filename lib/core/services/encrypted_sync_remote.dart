@@ -23,7 +23,12 @@ import 'sync_remote.dart';
 ///
 /// Key retrieval and decryption failures are surfaced as [SyncFatalException]
 /// so the sync cycle aborts cleanly instead of dead-lettering individual rows.
-class EncryptedSyncRemote implements SyncRemote, KeysetSyncRemote {
+class EncryptedSyncRemote
+    implements
+        SyncRemote,
+        KeysetSyncRemote,
+        UnifiedKeysetSyncRemote,
+        SafeTombstoneSyncRemote {
   EncryptedSyncRemote({
     required this.inner,
     SyncKeyManager? keyManager,
@@ -39,6 +44,10 @@ class EncryptedSyncRemote implements SyncRemote, KeysetSyncRemote {
   final SyncCryptoService _crypto;
   final String? Function() _ownerIdProvider;
 
+  /// Bounded concurrency for AES-256-GCM row encryption/decryption so native
+  /// crypto work runs in parallel without flooding the event loop.
+  static const _cryptoBatchSize = 24;
+
   static const _envelopeMetaKeys = {
     'table_name',
     'sync_id',
@@ -48,6 +57,16 @@ class EncryptedSyncRemote implements SyncRemote, KeysetSyncRemote {
     'key_id',
     'ciphertext',
   };
+
+  @override
+  bool get supportsUnifiedPull =>
+      inner is UnifiedKeysetSyncRemote &&
+      (inner as UnifiedKeysetSyncRemote).supportsUnifiedPull;
+
+  @override
+  bool get supportsSafeTombstone =>
+      inner is SafeTombstoneSyncRemote &&
+      (inner as SafeTombstoneSyncRemote).supportsSafeTombstone;
 
   Future<SyncEncryptionKey> _requireKey(
     String ownerId, {
@@ -77,6 +96,42 @@ class EncryptedSyncRemote implements SyncRemote, KeysetSyncRemote {
     );
   }
 
+  Future<Map<String, dynamic>> _encryptRow(
+    String table,
+    Map<String, dynamic> row,
+    SyncEncryptionKey key,
+    String defaultOwnerId,
+  ) async {
+    final syncId = row['sync_id'] as String?;
+    final rowOwnerId = row['owner_id'] as String? ?? defaultOwnerId;
+    if (syncId == null || syncId.isEmpty) {
+      throw SyncFatalException('Cannot encrypt row missing sync_id in $table');
+    }
+    final payload = <String, dynamic>{
+      for (final entry in row.entries)
+        if (!_envelopeMetaKeys.contains(entry.key)) entry.key: entry.value,
+    };
+    final String ciphertext;
+    try {
+      ciphertext = await _crypto.encryptRowPayload(
+        payload,
+        key: key,
+        ownerId: rowOwnerId,
+        table: table,
+        syncId: syncId,
+      );
+    } on SyncCryptoException catch (e) {
+      throw SyncFatalException(e.message, e);
+    }
+    return {
+      'sync_id': syncId,
+      'owner_id': rowOwnerId,
+      'deleted_at': row['deleted_at'],
+      'key_id': key.keyId,
+      'ciphertext': ciphertext,
+    };
+  }
+
   @override
   Future<void> upsert(String table, List<Map<String, dynamic>> rows) async {
     if (rows.isEmpty) return;
@@ -86,35 +141,13 @@ class EncryptedSyncRemote implements SyncRemote, KeysetSyncRemote {
     }
     final key = await _requireKey(ownerId);
     final encryptedRows = <Map<String, dynamic>>[];
-    for (final row in rows) {
-      final syncId = row['sync_id'] as String?;
-      final rowOwnerId = row['owner_id'] as String? ?? ownerId;
-      if (syncId == null || syncId.isEmpty) {
-        throw SyncFatalException('Cannot encrypt row missing sync_id in $table');
-      }
-      final payload = <String, dynamic>{
-        for (final entry in row.entries)
-          if (!_envelopeMetaKeys.contains(entry.key)) entry.key: entry.value,
-      };
-      final String ciphertext;
-      try {
-        ciphertext = await _crypto.encryptRowPayload(
-          payload,
-          key: key,
-          ownerId: rowOwnerId,
-          table: table,
-          syncId: syncId,
-        );
-      } on SyncCryptoException catch (e) {
-        throw SyncFatalException(e.message, e);
-      }
-      encryptedRows.add({
-        'sync_id': syncId,
-        'owner_id': rowOwnerId,
-        'deleted_at': row['deleted_at'],
-        'key_id': key.keyId,
-        'ciphertext': ciphertext,
-      });
+    for (var i = 0; i < rows.length; i += _cryptoBatchSize) {
+      final end = (i + _cryptoBatchSize).clamp(0, rows.length);
+      final batch = await Future.wait([
+        for (var j = i; j < end; j++)
+          _encryptRow(table, rows[j], key, ownerId),
+      ]);
+      encryptedRows.addAll(batch);
     }
     await inner.upsert(table, encryptedRows);
   }
@@ -162,6 +195,27 @@ class EncryptedSyncRemote implements SyncRemote, KeysetSyncRemote {
   }
 
   @override
+  Future<List<Map<String, dynamic>>> pullAllKeyset({
+    String? afterUpdatedAt,
+    String? afterTableName,
+    String? afterSyncId,
+    required int limit,
+  }) async {
+    if (!supportsUnifiedPull) {
+      throw UnsupportedError(
+        'Inner SyncRemote does not support unified pullAllKeyset',
+      );
+    }
+    final rows = await (inner as UnifiedKeysetSyncRemote).pullAllKeyset(
+      afterUpdatedAt: afterUpdatedAt,
+      afterTableName: afterTableName,
+      afterSyncId: afterSyncId,
+      limit: limit,
+    );
+    return _decryptUnifiedRows(rows);
+  }
+
+  @override
   Future<Map<String, dynamic>?> fetchRow(String table, String syncId) async {
     final row = await inner.fetchRow(table, syncId);
     if (row == null) return null;
@@ -173,17 +227,69 @@ class EncryptedSyncRemote implements SyncRemote, KeysetSyncRemote {
     List<Map<String, dynamic>> rows,
   ) async {
     if (rows.isEmpty) return const [];
+    final prefetchedKey = await _prefetchKeyForBatch(rows);
     final decrypted = <Map<String, dynamic>>[];
-    for (final row in rows) {
-      decrypted.add(await _decryptRow(table, row));
+    for (var i = 0; i < rows.length; i += _cryptoBatchSize) {
+      final end = (i + _cryptoBatchSize).clamp(0, rows.length);
+      final batch = await Future.wait([
+        for (var j = i; j < end; j++)
+          _decryptRow(table, rows[j], cachedKey: prefetchedKey),
+      ]);
+      decrypted.addAll(batch);
     }
     return decrypted;
   }
 
+  Future<List<Map<String, dynamic>>> _decryptUnifiedRows(
+    List<Map<String, dynamic>> rows,
+  ) async {
+    if (rows.isEmpty) return const [];
+    final prefetchedKey = await _prefetchKeyForBatch(rows);
+    final decrypted = <Map<String, dynamic>>[];
+    for (var i = 0; i < rows.length; i += _cryptoBatchSize) {
+      final end = (i + _cryptoBatchSize).clamp(0, rows.length);
+      final batch = await Future.wait([
+        for (var j = i; j < end; j++)
+          _decryptUnifiedRow(rows[j], cachedKey: prefetchedKey),
+      ]);
+      decrypted.addAll(batch);
+    }
+    return decrypted;
+  }
+
+  Future<SyncEncryptionKey?> _prefetchKeyForBatch(
+    List<Map<String, dynamic>> rows,
+  ) async {
+    for (final row in rows) {
+      final ciphertext = row['ciphertext'] as String?;
+      if (ciphertext == null || ciphertext.isEmpty) continue;
+      final ownerId = row['owner_id'] as String? ?? _ownerIdProvider();
+      if (ownerId != null && ownerId.isNotEmpty) {
+        return _requireKey(ownerId);
+      }
+    }
+    return null;
+  }
+
+  Future<Map<String, dynamic>> _decryptUnifiedRow(
+    Map<String, dynamic> row, {
+    SyncEncryptionKey? cachedKey,
+  }) async {
+    final table = row['table_name'] as String?;
+    if (table == null || table.isEmpty) {
+      throw SyncFatalException(
+        'Unified sync_records row is missing table_name',
+      );
+    }
+    final plain = await _decryptRow(table, row, cachedKey: cachedKey);
+    return {...plain, 'table_name': table};
+  }
+
   Future<Map<String, dynamic>> _decryptRow(
     String table,
-    Map<String, dynamic> row,
-  ) async {
+    Map<String, dynamic> row, {
+    SyncEncryptionKey? cachedKey,
+  }) async {
     final ciphertext = row['ciphertext'] as String?;
     final syncId = row['sync_id'] as String?;
     final ownerId = row['owner_id'] as String? ?? _ownerIdProvider();
@@ -197,7 +303,7 @@ class EncryptedSyncRemote implements SyncRemote, KeysetSyncRemote {
       );
     }
 
-    var key = await _requireKey(ownerId);
+    var key = cachedKey ?? await _requireKey(ownerId);
     final rowKeyId = row['key_id'] as String?;
     if (rowKeyId != null && rowKeyId.isNotEmpty && rowKeyId != key.keyId) {
       // Cached key does not match the row's key_id — refresh from Drive once.
@@ -250,6 +356,14 @@ class EncryptedSyncRemote implements SyncRemote, KeysetSyncRemote {
       );
     } on SyncCryptoException catch (e) {
       throw SyncFatalException(e.message, e);
+    }
+
+    if (inner is BinaryPhotoSyncRemote) {
+      await (inner as BinaryPhotoSyncRemote).uploadPhotoBytes(
+        key,
+        encryptedBytes,
+      );
+      return;
     }
 
     final tmpDir = await getTemporaryDirectory();
