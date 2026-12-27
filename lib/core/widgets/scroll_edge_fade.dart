@@ -18,38 +18,26 @@ class PinnedHeaderSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final surface = Theme.of(context).colorScheme.surface;
     return AnimatedContainer(
       duration: const Duration(milliseconds: 180),
       curve: Curves.easeOut,
       padding: padding,
       decoration: BoxDecoration(
-        color: elevated
-            ? surface.withValues(alpha: isDark ? 0.90 : 0.86)
-            : Colors.transparent,
+        color: Colors.transparent,
         border: Border(
           bottom: BorderSide(
             color: elevated ? context.hairline : Colors.transparent,
           ),
         ),
-        boxShadow: elevated
-            ? [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.06),
-                  blurRadius: 14,
-                  offset: const Offset(0, 5),
-                ),
-              ]
-            : const [],
       ),
       child: child,
     );
   }
 }
 
-/// Softly feathers the top edge of a scrollable viewport when scrolled so
-/// cards glide smoothly beneath a pinned header instead of clipping sharply.
+/// Softly feathers the top edge of a scrollable viewport and casts a subtle
+/// downward header shadow strictly below the header line when scrolled, so
+/// the header keeps its natural AmbientGlow background without turning white.
 class ScrollEdgeFade extends StatelessWidget {
   const ScrollEdgeFade({
     super.key,
@@ -64,25 +52,54 @@ class ScrollEdgeFade extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     // Keep ShaderMask permanently in the tree so toggling [active] mid-scroll
     // never unmounts/remounts the child ScrollView or resets its scroll offset.
-    return ShaderMask(
-      blendMode: BlendMode.dstIn,
-      shaderCallback: (bounds) {
-        if (!active || bounds.height <= 0) {
-          return const LinearGradient(
-            colors: [Colors.white, Colors.white],
-          ).createShader(bounds);
-        }
-        final stop = (fadeHeight / bounds.height).clamp(0.0, 0.12);
-        return LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: const [Colors.transparent, Colors.white, Colors.white],
-          stops: [0.0, stop, 1.0],
-        ).createShader(bounds);
-      },
-      child: ClipRect(child: child),
+    return Stack(
+      children: [
+        ShaderMask(
+          blendMode: BlendMode.dstIn,
+          shaderCallback: (bounds) {
+            if (!active || bounds.height <= 0) {
+              return const LinearGradient(
+                colors: [Colors.white, Colors.white],
+              ).createShader(bounds);
+            }
+            final stop = (fadeHeight / bounds.height).clamp(0.0, 0.12);
+            return LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: const [Colors.transparent, Colors.white, Colors.white],
+              stops: [0.0, stop, 1.0],
+            ).createShader(bounds);
+          },
+          child: ClipRect(child: child),
+        ),
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          height: 12,
+          child: IgnorePointer(
+            child: AnimatedOpacity(
+              duration: const Duration(milliseconds: 180),
+              opacity: active ? 1.0 : 0.0,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.black.withValues(alpha: isDark ? 0.22 : 0.055),
+                      Colors.transparent,
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

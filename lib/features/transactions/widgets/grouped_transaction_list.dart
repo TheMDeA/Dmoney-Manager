@@ -195,12 +195,32 @@ class _GroupedTransactionListState extends State<GroupedTransactionList> {
       controller: widget.controller,
       slivers: [
         for (final g in _groups)
-          SliverStickyHeader(
-            header: Container(
-              // Solid backdrop so rows slide under the pinned header.
-              color: Theme.of(context).scaffoldBackgroundColor,
-              child: DateGroupHeader(day: g.day, net: g.net),
-            ),
+          SliverStickyHeader.builder(
+            builder: (context, state) {
+              final isDark = Theme.of(context).brightness == Brightness.dark;
+              // Cast a soft shadow only while pinned and unobstructed by the
+              // next date header so two adjacent dates never overlap shadows.
+              final showShadow =
+                  state.isPinned && state.scrollPercentage == 0.0;
+              return DecoratedBox(
+                decoration: BoxDecoration(
+                  // Solid backdrop so rows slide cleanly under the pinned date.
+                  color: Theme.of(context).scaffoldBackgroundColor,
+                  boxShadow: showShadow
+                      ? [
+                          BoxShadow(
+                            color: Colors.black.withValues(
+                              alpha: isDark ? 0.28 : 0.06,
+                            ),
+                            blurRadius: 10,
+                            offset: const Offset(0, 4),
+                          ),
+                        ]
+                      : const [],
+                ),
+                child: DateGroupHeader(day: g.day, net: g.net),
+              );
+            },
             sliver: SliverList(
               // Builder delegate: only visible rows are instantiated.
               // The old list delegate built (and animated) every tile up

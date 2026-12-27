@@ -13,7 +13,7 @@ class GlassCard extends StatelessWidget {
     this.borderRadius = 24,
     this.onTap,
     this.glowColor,
-    this.blur = true,
+    this.blur = false,
   });
 
   final Widget child;
@@ -25,9 +25,10 @@ class GlassCard extends StatelessWidget {
   /// home balance hero. Null keeps the plain frosted look.
   final Color? glowColor;
 
-  /// Whether to apply a GPU [BackdropFilter] blur. Set to `false` for cards
-  /// inside scrollable lists (e.g. Settings) to avoid per-frame saveLayer
-  /// blur jank while preserving the same rounded surface styling.
+  /// Whether to apply a GPU [BackdropFilter] blur. Defaults to `false` so
+  /// scrollable screens (Stats, Settings, Budgets, Wallets, Paylater) stay
+  /// smooth without per-frame saveLayer blur passes over the smooth
+  /// AmbientGlow gradient.
   final bool blur;
 
   @override

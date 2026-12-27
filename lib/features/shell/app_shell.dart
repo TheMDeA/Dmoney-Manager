@@ -374,8 +374,12 @@ class _AppShellState extends ConsumerState<AppShell>
                 final isDark =
                     Theme.of(context).brightness == Brightness.dark;
                 final scheme = Theme.of(context).colorScheme;
+                const navRadius = BorderRadius.vertical(
+                  top: Radius.circular(24),
+                );
                 return DecoratedBox(
                   decoration: BoxDecoration(
+                    borderRadius: navRadius,
                     boxShadow: [
                       BoxShadow(
                         color: Colors.black.withValues(
@@ -386,56 +390,59 @@ class _AppShellState extends ConsumerState<AppShell>
                       ),
                     ],
                   ),
-                  child: BottomAppBar(
-                    color: isDark ? scheme.surfaceContainer : Colors.white,
-                    surfaceTintColor: Colors.transparent,
-                    elevation: 0,
-                    shape: isSettingsTab
-                        ? null
-                        : const CircularNotchedRectangle(),
-                    notchMargin: 8,
-                    padding: EdgeInsets.zero,
-                    child: Row(
-                      children: [
-                        _navItem(
-                          0,
-                          Icons.home_outlined,
-                          Icons.home,
-                          l10n.shellHome,
-                        ),
-                        _navItem(
-                          1,
-                          Icons.wallet_outlined,
-                          Icons.wallet,
-                          l10n.shellWallets,
-                        ),
-                        _navItem(
-                          2,
-                          Icons.calendar_month_outlined,
-                          Icons.calendar_month,
-                          l10n.shellCalendar,
-                        ),
-                        const Spacer(),
-                        _navItem(
-                          3,
-                          Icons.pie_chart_outline,
-                          Icons.pie_chart,
-                          l10n.shellStats,
-                        ),
-                        _navItem(
-                          4,
-                          Icons.savings_outlined,
-                          Icons.savings,
-                          l10n.shellBudgets,
-                        ),
-                        _navItem(
-                          5,
-                          Icons.settings_outlined,
-                          Icons.settings,
-                          l10n.shellSettings,
-                          badgeColor: settingsBadgeColor,
-                        ),
-                      ],
+                  child: ClipRRect(
+                    borderRadius: navRadius,
+                    child: BottomAppBar(
+                      color: isDark ? scheme.surfaceContainer : Colors.white,
+                      surfaceTintColor: Colors.transparent,
+                      elevation: 0,
+                      shape: isSettingsTab
+                          ? null
+                          : const CircularNotchedRectangle(),
+                      notchMargin: 8,
+                      padding: EdgeInsets.zero,
+                      child: Row(
+                        children: [
+                          _navItem(
+                            0,
+                            Icons.home_outlined,
+                            Icons.home,
+                            l10n.shellHome,
+                          ),
+                          _navItem(
+                            1,
+                            Icons.wallet_outlined,
+                            Icons.wallet,
+                            l10n.shellWallets,
+                          ),
+                          _navItem(
+                            2,
+                            Icons.calendar_month_outlined,
+                            Icons.calendar_month,
+                            l10n.shellCalendar,
+                          ),
+                          const Spacer(),
+                          _navItem(
+                            3,
+                            Icons.pie_chart_outline,
+                            Icons.pie_chart,
+                            l10n.shellStats,
+                          ),
+                          _navItem(
+                            4,
+                            Icons.savings_outlined,
+                            Icons.savings,
+                            l10n.shellBudgets,
+                          ),
+                          _navItem(
+                            5,
+                            Icons.settings_outlined,
+                            Icons.settings,
+                            l10n.shellSettings,
+                            badgeColor: settingsBadgeColor,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 );
