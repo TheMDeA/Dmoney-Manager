@@ -411,4 +411,60 @@ void main() {
     expect(inner.pullKeysetCalls, 0);
     expect(inner.pullCalls, 0);
   });
+
+  test('push followed by unified pullAllKeyset does not record false self-conflicts', () async {
+    // Seed an existing global cursor so pullNow runs in unified incremental mode.
+    await (db.update(db.syncState)..where((s) => s.id.equals(1))).write(
+      const SyncStateCompanion(
+        lastPullCursor: Value('2026-06-01T00:00:00.000Z'),
+      ),
+    );
+
+    final accountId = await db.into(db.accounts).insert(
+      AccountsCompanion.insert(
+        name: 'Personal',
+        kind: 'personal',
+        syncId: const Value('acc-self-1'),
+      ),
+    );
+    final walletId = await db.createWallet(
+      name: 'Cash',
+      kind: 'cash',
+      accountId: accountId,
+      initialAmount: 500000,
+    );
+    final catId = await db.into(db.categories).insert(
+      CategoriesCompanion.insert(
+        name: 'Food',
+        kind: 'expense',
+        syncId: const Value('cat-self-1'),
+      ),
+    );
+    await db.addTransaction(
+      TransactionsCompanion.insert(
+        walletId: walletId,
+        categoryId: catId,
+        amount: 123161,
+        kind: 'expense',
+        date: DateTime(2026, 12, 27),
+        note: const Value('Testtt'),
+      ),
+    );
+
+    final pusher = SyncPushService(db: db, remote: remote, ownerId: ownerId);
+    final pushRes = await pusher.pushNow();
+    expect(pushRes.error, isNull);
+    expect(pushRes.pushed, 2);
+
+    // Unified pull echoes back the pushed rows with `table_name` attached.
+    final puller = SyncPullService(db: db, remote: remote, ownerId: ownerId);
+    final pullRes = await puller.pullNow();
+    expect(pullRes.error, isNull);
+    expect(pullRes.pulled, 2);
+    expect(pullRes.conflicts, 0);
+    expect(inner.pullAllKeysetCalls, 1);
+
+    final conflicts = await db.select(db.syncConflicts).get();
+    expect(conflicts, isEmpty);
+  });
 }

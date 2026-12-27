@@ -276,12 +276,14 @@ class SyncPullService {
           totals.pulled += page.length;
 
           // Group rows by table_name so we apply in strict parent-before-child
-          // order within the transaction.
+          // order within the transaction. Strip the routing-only `table_name`
+          // key so conflict comparison sees the exact row payload shape.
           final byTable = <String, List<Map<String, dynamic>>>{};
           for (final row in page) {
             final table = row['table_name'] as String?;
             if (table == null || table.isEmpty) continue;
-            (byTable[table] ??= []).add(row);
+            final cleanRow = Map<String, dynamic>.of(row)..remove('table_name');
+            (byTable[table] ??= []).add(cleanRow);
           }
 
           final photoObjectsToDelete = <String>[];
@@ -786,7 +788,12 @@ String _canonicalTs(String value) =>
 /// local modification time — each device stamps its own edits,
 /// so the values legitimately differ; the server's
 /// `server_updated_at` is the only ordering authority.
-const _ignoredKeys = {'server_updated_at', 'owner_id', 'updated_at'};
+const _ignoredKeys = {
+  'server_updated_at',
+  'owner_id',
+  'updated_at',
+  'table_name',
+};
 
 /// Derived columns and usage counters, dropped per table: they
 /// differ between devices without any edit being lost.
