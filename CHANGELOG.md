@@ -1,3 +1,37 @@
+## [3.2.9] - 2026-12-27
+
+### UI / UX & Performance
+- **Transparent scroll header**: kept `PinnedHeaderSurface` transparent on scroll so headers preserve their natural `AmbientGlow` background instead of turning white, while rendering the hairline and subtle downward shadow strictly below the header edge.
+- **Rounded bottom navbar**: rounded the top-left and top-right corners (`24px`) of the docked `BottomAppBar` with a matching curved soft upward shadow.
+- **Pinned date header shadow**: added a soft downward shadow to pinned date headers in `GroupedTransactionList` only while pinned and unobstructed (`state.isPinned && state.scrollPercentage == 0.0`) so adjacent dates never overlap shadows.
+- **Smooth scrolling app-wide**: changed `GlassCard.blur` to `false` by default, removing per-card `BackdropFilter` GPU blur passes during scrolling on Stats, Budgets, Wallets, Paylater, and Home.
+
+## [3.2.8] - 2026-12-27
+
+### UI / UX & Performance
+- **Pinned Home header & smooth scroll transitions**: pinned the Home header at the top like the other tabs, and added scroll-aware soft header shadows (`PinnedHeaderSurface`) plus a subtle 14px top scroll-edge fade (`ScrollEdgeFade`) across Home, Wallets, Stats, Budgets, and Settings.
+- **Refined navbar, ringed FAB, & tactile date pills**: added a soft upward shadow to the docked bottom navigation bar, a surface ring with accent-tinted soft glow to the `+` FAB, a sleeker active tab pill, and rounded tactile pill containers around `< Dec 2026 >` on Stats, Calendar, and Transactions.
+- **Compact Calendar cell notation**: formatted Calendar day-cell figures with compact notation (`10.8M` / `10,8jt`, `471k`, `10.5k`) for cleaner at-a-glance readability.
+- **Smooth Settings scrolling**: added a `blur` flag to `GlassCard` and disabled per-card `BackdropFilter` blur inside Settings' scrollable list to eliminate GPU blur jank during scrolling.
+
+## [3.2.7] - 2026-12-27
+
+### UI / UX Polish
+- **Bottom navigation & FAB**: replaced the boxy rectangular active highlight with a subtle rounded pill around the active icon, hid the `+` FAB (and its notch) on Settings so it never obscures settings rows, and increased bottom scroll padding on Home and Budgets (`112px`).
+- **Calendar readability**: scaled day-cell figures with `FittedBox(BoxFit.scaleDown)` + tabular numerals so million-rupiah amounts never truncate with `...`, and omitted the redundant 3rd (net) line on days that only have income or only have expenses.
+- **Settings layout**: added scroll-aware hairline separation and viewport clipping below the `"Settings."` header so scrolled rows never collide with the title, and grouped every Settings section into matching rounded `GlassCard` containers.
+- **Budgets & Stats consistency**: hid the duplicate header `"Add"` link on Budgets when the empty state is shown, wrapped the Debts preview list in a rounded `GlassCard`, and color-coded Stats `Overview` `Total` (`+` green / `-` red) to match Calendar and Averages.
+
+## [3.2.6] - 2026-12-27
+
+### Performance & Online Sync
+- **Single-query unified incremental pull (14 → 1 HTTP calls)**: incremental sync now fetches all changed rows across all 14 tables from `sync_records` in a single keyset-paginated request backed by a new composite index `(owner_id, server_updated_at, table_name, sync_id)`, then applies them locally in parent-before-child order.
+- **Eliminated N+1 `fetchRow` + decrypt round-trips on deletes**: `UPDATE`-based tombstones on `sync_records` no longer fetch and decrypt each deleted row before tombstoning.
+- **Zero wasted SQLite scans on idle pulls**: `PullReferenceMaps` and `SyncReferenceMaps` are now lazy-loaded only when the server returns rows, and per-table cursors are read in a single query (`allPullCursors`).
+- **Eliminated cold-launch double-pull**: when the startup `pullOnly()` finishes cleanly, `SyncTriggerService.start()` skips the redundant immediate pull while still pushing local/recurring changes, syncing prefs, and sending the heartbeat.
+- **Parallel AES-256-GCM batching & in-memory photo uploads**: row encryption/decryption runs in bounded concurrent batches of 24 with a pre-resolved batch key, and encrypted receipt photos upload directly from memory via `uploadBinary` without writing a temp file to disk.
+- **Push & StatsScreen polish**: batched outbox acks per chunk, replaced $O(n^2)$ upsert deduplication with an $O(1)$ map, cached `SyncOrchestrator.remote`, and separated account-scoped streams in `StatsScreen` so changing dates no longer re-scans categories, wallets, 12-month rollups, or the full-table yearly summary.
+
 ## [3.2.5] - 2026-12-27
 
 ### Changed
