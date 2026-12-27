@@ -8,6 +8,7 @@ import '../../core/theme/app_text_styles.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/haptics.dart';
 import '../../core/widgets/ambient_glow.dart';
+import '../../core/widgets/scroll_edge_fade.dart';
 import '../../core/widgets/app_page_route.dart';
 import '../../core/widgets/coin_refresh_indicator.dart';
 import '../../core/widgets/entrance.dart';
@@ -41,9 +42,22 @@ class HomeScreen extends ConsumerStatefulWidget {
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   final _scrollController = ScrollController();
+  bool _scrolled = false;
+
+  void _onScroll() {
+    final next = _scrollController.hasClients && _scrollController.offset > 4;
+    if (next != _scrolled) setState(() => _scrolled = next);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_onScroll);
+  }
 
   @override
   void dispose() {
+    _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     super.dispose();
   }
@@ -71,91 +85,111 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     return Scaffold(
       body: AmbientGlow(
         child: SafeArea(
-          child: CoinRefreshIndicator(
-            onRefresh: () => runPullToRefreshSync(context, ref),
-            child: SingleChildScrollView(
-              controller: _scrollController,
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 112),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _header(context, l10n),
-                  const SizedBox(height: 12),
-                  BalanceCard(
-                    balanceHidden: balanceHidden,
-                    onToggleHidden: () {
-                      Haptics.light();
-                      ref.read(balanceHiddenProvider.notifier).toggle();
-                    },
-                  ),
-                  const SizedBox(height: 12),
-                  _rangeSwitcher(context, range, l10n),
-                  const SizedBox(height: 16),
-                  QuickActions(
-                    onTransfer: () =>
-                        showSnackSheet(context, (_) => const TransferSheet()),
-                    onTopUp: () => showSnackSheet(
-                      context,
-                      (_) => const AddTransactionSheet(initialKind: 'income'),
-                    ),
-                    onScan: () => _scanReceipt(l10n),
-                    onDebt: () =>
-                        showFormSheet(context, (_) => const AddDebtSheet()),
-                  ),
-                  const SizedBox(height: 16),
-                  const GoalSpotlightCard(),
-                  const AiInsightCard(),
-                  SectionHeader(
-                    title: l10n.homeRecentTransactions,
-                    action: TextButton(
-                      onPressed: () {
-                        Haptics.select();
-                        Navigator.of(context).push(
-                          AppPageRoute(
-                            builder: (_) => const TransactionsScreen(),
-                          ),
-                        );
-                      },
-                      child: Text(l10n.homeViewAll),
-                    ),
-                  ),
-                  StreamBuilder<List<TransactionWithDetails>>(
-                    stream: db.watchTransactions(
-                      limit: 8,
-                      accountId: accountId,
-                    ),
-                    builder: (context, snap) {
-                      final items =
-                          snap.data ?? const <TransactionWithDetails>[];
-                      if (items.isEmpty) {
-                        return Padding(
-                          padding: const EdgeInsets.all(24),
-                          child: Center(
-                            child: Text(l10n.homeNoTransactionsYet),
-                          ),
-                        );
-                      }
-                      return Column(
+          bottom: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              PinnedHeaderSurface(
+                elevated: _scrolled,
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+                child: _header(context, l10n),
+              ),
+              Expanded(
+                child: ScrollEdgeFade(
+                  active: _scrolled,
+                  child: CoinRefreshIndicator(
+                    onRefresh: () => runPullToRefreshSync(context, ref),
+                    child: SingleChildScrollView(
+                      controller: _scrollController,
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 112),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          for (var i = 0; i < items.length; i++)
-                            Entrance(
-                              key: ValueKey(items[i].transaction.id),
-                              delay: Duration(
-                                milliseconds: (i * 60).clamp(0, 300),
-                              ),
-                              child: TransactionTile(
-                                details: items[i],
-                                showDate: true,
+                          BalanceCard(
+                            balanceHidden: balanceHidden,
+                            onToggleHidden: () {
+                              Haptics.light();
+                              ref.read(balanceHiddenProvider.notifier).toggle();
+                            },
+                          ),
+                          const SizedBox(height: 12),
+                          _rangeSwitcher(context, range, l10n),
+                          const SizedBox(height: 16),
+                          QuickActions(
+                            onTransfer: () => showSnackSheet(
+                              context,
+                              (_) => const TransferSheet(),
+                            ),
+                            onTopUp: () => showSnackSheet(
+                              context,
+                              (_) => const AddTransactionSheet(
+                                initialKind: 'income',
                               ),
                             ),
+                            onScan: () => _scanReceipt(l10n),
+                            onDebt: () => showFormSheet(
+                              context,
+                              (_) => const AddDebtSheet(),
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          const GoalSpotlightCard(),
+                          const AiInsightCard(),
+                          SectionHeader(
+                            title: l10n.homeRecentTransactions,
+                            action: TextButton(
+                              onPressed: () {
+                                Haptics.select();
+                                Navigator.of(context).push(
+                                  AppPageRoute(
+                                    builder: (_) => const TransactionsScreen(),
+                                  ),
+                                );
+                              },
+                              child: Text(l10n.homeViewAll),
+                            ),
+                          ),
+                          StreamBuilder<List<TransactionWithDetails>>(
+                            stream: db.watchTransactions(
+                              limit: 8,
+                              accountId: accountId,
+                            ),
+                            builder: (context, snap) {
+                              final items =
+                                  snap.data ?? const <TransactionWithDetails>[];
+                              if (items.isEmpty) {
+                                return Padding(
+                                  padding: const EdgeInsets.all(24),
+                                  child: Center(
+                                    child: Text(l10n.homeNoTransactionsYet),
+                                  ),
+                                );
+                              }
+                              return Column(
+                                children: [
+                                  for (var i = 0; i < items.length; i++)
+                                    Entrance(
+                                      key: ValueKey(items[i].transaction.id),
+                                      delay: Duration(
+                                        milliseconds: (i * 60).clamp(0, 300),
+                                      ),
+                                      child: TransactionTile(
+                                        details: items[i],
+                                        showDate: true,
+                                      ),
+                                    ),
+                                ],
+                              );
+                            },
+                          ),
                         ],
-                      );
-                    },
+                      ),
+                    ),
                   ),
-                ],
+                ),
               ),
-            ),
+            ],
           ),
         ),
       ),

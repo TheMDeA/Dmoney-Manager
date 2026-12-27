@@ -478,21 +478,17 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
               const SizedBox(height: 2),
               if (income > 0)
                 amountLine(
-                  hidden ? '•••' : formatAmountInput(income),
+                  hidden ? '•••' : formatCompactAmount(income),
                   context.income,
                 ),
               if (expense > 0)
                 amountLine(
-                  hidden ? '-•••' : '-${formatAmountInput(expense)}',
+                  hidden ? '-•••' : '-${formatCompactAmount(expense)}',
                   context.expense,
                 ),
               if (showNet)
                 amountLine(
-                  hidden
-                      ? '•••'
-                      : net >= 0
-                          ? formatAmountInput(net)
-                          : '-${formatAmountInput(-net)}',
+                  hidden ? '•••' : formatCompactAmount(net),
                   muted,
                   weight: FontWeight.w600,
                 ),

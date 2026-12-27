@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/ambient_glow.dart';
 import '../../core/widgets/screen_header.dart';
+import '../../core/widgets/scroll_edge_fade.dart';
 import '../../core/theme/app_accents.dart';
 import '../../core/theme/app_text_styles.dart';
 import '../../core/utils/category_icons.dart';
@@ -39,9 +40,22 @@ class BudgetsScreen extends ConsumerStatefulWidget {
 
 class _BudgetsScreenState extends ConsumerState<BudgetsScreen> {
   final _scrollController = ScrollController();
+  bool _scrolled = false;
+
+  void _onScroll() {
+    final next = _scrollController.hasClients && _scrollController.offset > 4;
+    if (next != _scrolled) setState(() => _scrolled = next);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_onScroll);
+  }
 
   @override
   void dispose() {
+    _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     super.dispose();
   }
@@ -71,13 +85,24 @@ class _BudgetsScreenState extends ConsumerState<BudgetsScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            ScreenHeader(title: l10n.budgetsTitle, tabIndex: 4),
-            const Align(
-              alignment: Alignment.centerLeft,
-              child: ActiveAccountBanner(),
+            PinnedHeaderSurface(
+              elevated: _scrolled,
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ScreenHeader(title: l10n.budgetsTitle, tabIndex: 4),
+                  const Align(
+                    alignment: Alignment.centerLeft,
+                    child: ActiveAccountBanner(),
+                  ),
+                ],
+              ),
             ),
             Expanded(
-              child: StreamBuilder<List<Budget>>(
+              child: ScrollEdgeFade(
+                active: _scrolled,
+                child: StreamBuilder<List<Budget>>(
                 stream: db.watchBudgets(mk),
                 builder: (context, bSnap) {
                   final budgets = bSnap.data ?? const <Budget>[];
@@ -254,6 +279,7 @@ class _BudgetsScreenState extends ConsumerState<BudgetsScreen> {
                     },
                   );
                 },
+              ),
               ),
             ),
           ],

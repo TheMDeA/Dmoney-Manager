@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/ambient_glow.dart';
 import '../../core/widgets/screen_header.dart';
+import '../../core/widgets/scroll_edge_fade.dart';
 import '../../core/theme/app_accents.dart';
 import '../../core/theme/app_text_styles.dart';
 import '../../core/utils/formatters.dart';
@@ -42,9 +43,22 @@ class WalletsScreen extends ConsumerStatefulWidget {
 
 class _WalletsScreenState extends ConsumerState<WalletsScreen> {
   final _scrollController = ScrollController();
+  bool _scrolled = false;
+
+  void _onScroll() {
+    final next = _scrollController.hasClients && _scrollController.offset > 4;
+    if (next != _scrolled) setState(() => _scrolled = next);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_onScroll);
+  }
 
   @override
   void dispose() {
+    _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     super.dispose();
   }
@@ -71,33 +85,39 @@ class _WalletsScreenState extends ConsumerState<WalletsScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            ScreenHeader(
-              title: l10n.walletTitle,
-              tabIndex: 1,
-              action: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  IconButton(
-                    tooltip: l10n.walletArrangeWallets,
-                    onPressed: () {
-                      Haptics.select();
-                      ArrangeWalletsScreen.open(context);
-                    },
-                    icon: const Icon(Icons.reorder),
-                  ),
-                  IconButton(
-                    tooltip: l10n.walletAddWallet,
-                    onPressed: () {
-                      Haptics.select();
-                      _addWalletDialog(context, ref);
-                    },
-                    icon: const Icon(Icons.add),
-                  ),
-                ],
+            PinnedHeaderSurface(
+              elevated: _scrolled,
+              padding: const EdgeInsets.only(bottom: 4),
+              child: ScreenHeader(
+                title: l10n.walletTitle,
+                tabIndex: 1,
+                action: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: l10n.walletArrangeWallets,
+                      onPressed: () {
+                        Haptics.select();
+                        ArrangeWalletsScreen.open(context);
+                      },
+                      icon: const Icon(Icons.reorder),
+                    ),
+                    IconButton(
+                      tooltip: l10n.walletAddWallet,
+                      onPressed: () {
+                        Haptics.select();
+                        _addWalletDialog(context, ref);
+                      },
+                      icon: const Icon(Icons.add),
+                    ),
+                  ],
+                ),
               ),
             ),
             Expanded(
-              child: StreamBuilder<List<Account>>(
+              child: ScrollEdgeFade(
+                active: _scrolled,
+                child: StreamBuilder<List<Account>>(
                 stream: db.watchAccounts(),
                 builder: (context, accSnap) {
                   final accounts = accSnap.data ?? const <Account>[];
@@ -235,6 +255,7 @@ class _WalletsScreenState extends ConsumerState<WalletsScreen> {
                     },
                   );
                 },
+              ),
               ),
             ),
           ],

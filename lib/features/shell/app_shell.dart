@@ -302,16 +302,52 @@ class _AppShellState extends ConsumerState<AppShell>
                 pressedScale: 0.92,
                 child: GestureDetector(
                   onLongPress: () => _openQuickAddMenu(context),
-                  child: FloatingActionButton(
-                    tooltip: l10n.txAddTransaction,
-                    onPressed: () {
-                      Haptics.select();
-                      showSnackSheet(
-                        context,
-                        (_) => const AddTransactionSheet(),
+                  child: Builder(
+                    builder: (ctx) {
+                      final isDark =
+                          Theme.of(ctx).brightness == Brightness.dark;
+                      final scheme = Theme.of(ctx).colorScheme;
+                      final ringColor = isDark
+                          ? scheme.surfaceContainer
+                          : Colors.white;
+                      return DecoratedBox(
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(color: ringColor, width: 3),
+                          boxShadow: [
+                            BoxShadow(
+                              color: ctx.accent.withValues(
+                                alpha: isDark ? 0.28 : 0.36,
+                              ),
+                              blurRadius: 16,
+                              offset: const Offset(0, 6),
+                            ),
+                            BoxShadow(
+                              color: Colors.black.withValues(
+                                alpha: isDark ? 0.28 : 0.08,
+                              ),
+                              blurRadius: 8,
+                              offset: const Offset(0, 2),
+                            ),
+                          ],
+                        ),
+                        child: FloatingActionButton(
+                          elevation: 0,
+                          focusElevation: 0,
+                          hoverElevation: 0,
+                          highlightElevation: 0,
+                          tooltip: l10n.txAddTransaction,
+                          onPressed: () {
+                            Haptics.select();
+                            showSnackSheet(
+                              context,
+                              (_) => const AddTransactionSheet(),
+                            );
+                          },
+                          child: const Icon(Icons.add, size: 28),
+                        ),
                       );
                     },
-                    child: const Icon(Icons.add, size: 28),
                   ),
                 ),
               ),
@@ -335,48 +371,72 @@ class _AppShellState extends ConsumerState<AppShell>
                     ? context.warning
                     : null;
                 final isSettingsTab = ref.watch(tabIndexProvider) == 5;
-                return BottomAppBar(
-                  shape: isSettingsTab
-                      ? null
-                      : const CircularNotchedRectangle(),
-                  notchMargin: 8,
-                  padding: EdgeInsets.zero,
-                  child: Row(
-                    children: [
-                      _navItem(0, Icons.home_outlined, Icons.home, l10n.shellHome),
-                      _navItem(
-                        1,
-                        Icons.wallet_outlined,
-                        Icons.wallet,
-                        l10n.shellWallets,
-                      ),
-                      _navItem(
-                        2,
-                        Icons.calendar_month_outlined,
-                        Icons.calendar_month,
-                        l10n.shellCalendar,
-                      ),
-                      const Spacer(),
-                      _navItem(
-                        3,
-                        Icons.pie_chart_outline,
-                        Icons.pie_chart,
-                        l10n.shellStats,
-                      ),
-                      _navItem(
-                        4,
-                        Icons.savings_outlined,
-                        Icons.savings,
-                        l10n.shellBudgets,
-                      ),
-                      _navItem(
-                        5,
-                        Icons.settings_outlined,
-                        Icons.settings,
-                        l10n.shellSettings,
-                        badgeColor: settingsBadgeColor,
+                final isDark =
+                    Theme.of(context).brightness == Brightness.dark;
+                final scheme = Theme.of(context).colorScheme;
+                return DecoratedBox(
+                  decoration: BoxDecoration(
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(
+                          alpha: isDark ? 0.34 : 0.08,
+                        ),
+                        blurRadius: 18,
+                        offset: const Offset(0, -4),
                       ),
                     ],
+                  ),
+                  child: BottomAppBar(
+                    color: isDark ? scheme.surfaceContainer : Colors.white,
+                    surfaceTintColor: Colors.transparent,
+                    elevation: 0,
+                    shape: isSettingsTab
+                        ? null
+                        : const CircularNotchedRectangle(),
+                    notchMargin: 8,
+                    padding: EdgeInsets.zero,
+                    child: Row(
+                      children: [
+                        _navItem(
+                          0,
+                          Icons.home_outlined,
+                          Icons.home,
+                          l10n.shellHome,
+                        ),
+                        _navItem(
+                          1,
+                          Icons.wallet_outlined,
+                          Icons.wallet,
+                          l10n.shellWallets,
+                        ),
+                        _navItem(
+                          2,
+                          Icons.calendar_month_outlined,
+                          Icons.calendar_month,
+                          l10n.shellCalendar,
+                        ),
+                        const Spacer(),
+                        _navItem(
+                          3,
+                          Icons.pie_chart_outline,
+                          Icons.pie_chart,
+                          l10n.shellStats,
+                        ),
+                        _navItem(
+                          4,
+                          Icons.savings_outlined,
+                          Icons.savings,
+                          l10n.shellBudgets,
+                        ),
+                        _navItem(
+                          5,
+                          Icons.settings_outlined,
+                          Icons.settings,
+                          l10n.shellSettings,
+                          badgeColor: settingsBadgeColor,
+                        ),
+                      ],
+                    ),
                   ),
                 );
               },
@@ -431,18 +491,18 @@ class _AppShellState extends ConsumerState<AppShell>
           }
         },
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 8),
+          padding: const EdgeInsets.symmetric(vertical: 7),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               Container(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 2,
+                  horizontal: 12,
+                  vertical: 3,
                 ),
                 decoration: BoxDecoration(
-                  color: scheme.primary.withValues(alpha: 0.12 * t),
-                  borderRadius: BorderRadius.circular(12),
+                  color: scheme.primary.withValues(alpha: 0.13 * t),
+                  borderRadius: BorderRadius.circular(14),
                 ),
                 child: Transform.scale(
                   scale: 1 + 0.1 * t,

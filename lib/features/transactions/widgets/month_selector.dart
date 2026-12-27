@@ -53,66 +53,106 @@ class _MonthSelectorState extends State<MonthSelector> {
   Widget build(BuildContext context) {
     final disabled = MediaQuery.disableAnimationsOf(context);
     final monthKey = DateTime(widget.month.year, widget.month.month);
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        IconButton(
-          onPressed: () {
-            Haptics.select();
-            widget.onShift(-1);
-          },
-          icon: const Icon(Icons.chevron_left),
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Center(
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+        decoration: BoxDecoration(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.07)
+              : Colors.white.withValues(alpha: 0.78),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: context.hairline),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: isDark ? 0.22 : 0.05),
+              blurRadius: 10,
+              offset: const Offset(0, 3),
+            ),
+          ],
         ),
-        GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () {
-            Haptics.select();
-            widget.onPick();
-          },
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minWidth: 112),
-            child: ClipRect(
-              child: AnimatedSwitcher(
-                duration: disabled ? Duration.zero : AppMotion.normal,
-                layoutBuilder: (currentChild, previousChildren) => Stack(
-                  alignment: Alignment.center,
-                  children: [...previousChildren, ?currentChild],
-                ),
-                transitionBuilder: (child, animation) {
-                  final incoming = child.key == ValueKey(monthKey);
-                  final begin = incoming
-                      ? Offset(0.35 * _slideDir, 0)
-                      : Offset(-0.35 * _slideDir, 0);
-                  final curve = incoming ? AppMotion.enter : AppMotion.exit;
-                  final curved = animation.drive(CurveTween(curve: curve));
-                  return SlideTransition(
-                    position: curved.drive(
-                      Tween<Offset>(begin: begin, end: Offset.zero),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+              padding: EdgeInsets.zero,
+              onPressed: () {
+                Haptics.select();
+                widget.onShift(-1);
+              },
+              icon: const Icon(Icons.chevron_left, size: 20),
+            ),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () {
+                Haptics.select();
+                widget.onPick();
+              },
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 108),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 4,
+                  ),
+                  child: ClipRect(
+                    child: AnimatedSwitcher(
+                      duration: disabled ? Duration.zero : AppMotion.normal,
+                      layoutBuilder: (currentChild, previousChildren) => Stack(
+                        alignment: Alignment.center,
+                        children: [...previousChildren, ?currentChild],
+                      ),
+                      transitionBuilder: (child, animation) {
+                        final incoming = child.key == ValueKey(monthKey);
+                        final begin = incoming
+                            ? Offset(0.35 * _slideDir, 0)
+                            : Offset(-0.35 * _slideDir, 0);
+                        final curve = incoming
+                            ? AppMotion.enter
+                            : AppMotion.exit;
+                        final curved = animation.drive(
+                          CurveTween(curve: curve),
+                        );
+                        return SlideTransition(
+                          position: curved.drive(
+                            Tween<Offset>(begin: begin, end: Offset.zero),
+                          ),
+                          child: FadeTransition(opacity: curved, child: child),
+                        );
+                      },
+                      child: Text(
+                        DateFormat(
+                          'MMM yyyy',
+                          appLocaleCode,
+                        ).format(widget.month),
+                        key: ValueKey(monthKey),
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 15,
+                        ),
+                      ),
                     ),
-                    child: FadeTransition(opacity: curved, child: child),
-                  );
-                },
-                child: Text(
-                  DateFormat('MMM yyyy', appLocaleCode).format(widget.month),
-                  key: ValueKey(monthKey),
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 16,
                   ),
                 ),
               ),
             ),
-          ),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+              padding: EdgeInsets.zero,
+              onPressed: () {
+                Haptics.select();
+                widget.onShift(1);
+              },
+              icon: const Icon(Icons.chevron_right, size: 20),
+            ),
+          ],
         ),
-        IconButton(
-          onPressed: () {
-            Haptics.select();
-            widget.onShift(1);
-          },
-          icon: const Icon(Icons.chevron_right),
-        ),
-      ],
+      ),
     );
   }
 }

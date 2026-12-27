@@ -13,6 +13,7 @@ class GlassCard extends StatelessWidget {
     this.borderRadius = 24,
     this.onTap,
     this.glowColor,
+    this.blur = true,
   });
 
   final Widget child;
@@ -24,51 +25,55 @@ class GlassCard extends StatelessWidget {
   /// home balance hero. Null keeps the plain frosted look.
   final Color? glowColor;
 
+  /// Whether to apply a GPU [BackdropFilter] blur. Set to `false` for cards
+  /// inside scrollable lists (e.g. Settings) to avoid per-frame saveLayer
+  /// blur jank while preserving the same rounded surface styling.
+  final bool blur;
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final base = isDark
-        ? Colors.white.withValues(alpha: 0.06)
-        : Colors.white.withValues(alpha: 0.65);
+        ? Colors.white.withValues(alpha: blur ? 0.06 : 0.07)
+        : Colors.white.withValues(alpha: blur ? 0.65 : 0.82);
     final radius = BorderRadius.circular(borderRadius);
     final inner = Padding(padding: padding, child: child);
-    final card = ClipRRect(
-      borderRadius: radius,
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: glowColor == null
-                ? null
-                : RadialGradient(
-                    center: const Alignment(0, -0.7),
-                    radius: 1.6,
-                    colors: [glowColor!.withValues(alpha: 0.16), base],
-                  ),
-            color: glowColor == null ? base : null,
-            borderRadius: radius,
-            border: Border.all(
-              color:
-                  glowColor?.withValues(alpha: 0.28) ??
-                  (isDark
-                      ? Colors.white.withValues(alpha: 0.09)
-                      : Colors.black.withValues(alpha: 0.06)),
-            ),
-          ),
-          child: Material(
-            type: MaterialType.transparency,
-            borderRadius: radius,
-            clipBehavior: Clip.antiAlias,
-            child: onTap == null
-                ? inner
-                : InkWell(
-                    onTap: onTap,
-                    borderRadius: radius,
-                    child: inner,
-                  ),
-          ),
+    final surface = DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: glowColor == null
+            ? null
+            : RadialGradient(
+                center: const Alignment(0, -0.7),
+                radius: 1.6,
+                colors: [glowColor!.withValues(alpha: 0.16), base],
+              ),
+        color: glowColor == null ? base : null,
+        borderRadius: radius,
+        border: Border.all(
+          color:
+              glowColor?.withValues(alpha: 0.28) ??
+              (isDark
+                  ? Colors.white.withValues(alpha: 0.09)
+                  : Colors.black.withValues(alpha: 0.06)),
         ),
       ),
+      child: Material(
+        type: MaterialType.transparency,
+        borderRadius: radius,
+        clipBehavior: Clip.antiAlias,
+        child: onTap == null
+            ? inner
+            : InkWell(borderRadius: radius, onTap: onTap, child: inner),
+      ),
+    );
+    final card = ClipRRect(
+      borderRadius: radius,
+      child: blur
+          ? BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+              child: surface,
+            )
+          : surface,
     );
     if (onTap != null) {
       return Pressable(pressedScale: 0.98, child: card);

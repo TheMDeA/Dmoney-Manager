@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/ambient_glow.dart';
 import '../../core/widgets/screen_header.dart';
+import '../../core/widgets/scroll_edge_fade.dart';
 import '../../../core/theme/app_motion.dart';
 import '../../core/theme/app_accents.dart';
 import '../../core/theme/app_text_styles.dart';
@@ -61,8 +62,22 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
     value: 1.0,
   );
 
+  bool _scrolled = false;
+
+  void _onScroll() {
+    final next = _scrollController.hasClients && _scrollController.offset > 4;
+    if (next != _scrolled) setState(() => _scrolled = next);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_onScroll);
+  }
+
   @override
   void dispose() {
+    _scrollController.removeListener(_onScroll);
     _monthShiftCtrl.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -286,45 +301,56 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            ScreenHeader(
-              title: l10n.statsTitle,
-              tabIndex: 3,
-              action: Row(
-                mainAxisSize: MainAxisSize.min,
+            PinnedHeaderSurface(
+              elevated: _scrolled,
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  AnimatedSwitcher(
-                    duration: AppMotion.normal,
-                    child: isCurrent
-                        ? const SizedBox.shrink(key: ValueKey('no-jump'))
-                        : Padding(
-                            key: ValueKey('jump-${_period.kind}'),
-                            padding: const EdgeInsets.only(right: 8),
-                            child: HeaderPillButton(
-                              label: _period.jumpToCurrentLabel(l10n),
-                              onTap: _goToCurrentPeriod,
-                            ),
-                          ),
+                  ScreenHeader(
+                    title: l10n.statsTitle,
+                    tabIndex: 3,
+                    action: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        AnimatedSwitcher(
+                          duration: AppMotion.normal,
+                          child: isCurrent
+                              ? const SizedBox.shrink(key: ValueKey('no-jump'))
+                              : Padding(
+                                  key: ValueKey('jump-${_period.kind}'),
+                                  padding: const EdgeInsets.only(right: 8),
+                                  child: HeaderPillButton(
+                                    label: _period.jumpToCurrentLabel(l10n),
+                                    onTap: _goToCurrentPeriod,
+                                  ),
+                                ),
+                        ),
+                        StatsPeriodFilterButton(
+                          kind: _period.kind,
+                          onTap: _openPeriodSheet,
+                        ),
+                      ],
+                    ),
                   ),
-                  StatsPeriodFilterButton(
-                    kind: _period.kind,
-                    onTap: _openPeriodSheet,
+                  // Pinned above the scroll view so the date range can be
+                  // changed from anywhere on the screen, not just at the top.
+                  StatsPeriodSelector(
+                    period: _period,
+                    onShift: _shiftPeriod,
+                    onPick: _pickPeriodDate,
+                  ),
+                  const Align(
+                    alignment: Alignment.centerLeft,
+                    child: ActiveAccountBanner(),
                   ),
                 ],
               ),
             ),
-            // Pinned above the scroll view so the date range can be changed
-            // from anywhere on the screen, not just at the top.
-            StatsPeriodSelector(
-              period: _period,
-              onShift: _shiftPeriod,
-              onPick: _pickPeriodDate,
-            ),
-            const Align(
-              alignment: Alignment.centerLeft,
-              child: ActiveAccountBanner(),
-            ),
             Expanded(
-              child: StreamBuilder<List<CategoryTotal>>(
+              child: ScrollEdgeFade(
+                active: _scrolled,
+                child: StreamBuilder<List<CategoryTotal>>(
                 stream: _donutStream,
                 builder: (context, donutSnap) {
                   if (!donutSnap.hasData) {
@@ -493,6 +519,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
                     },
                   );
                 },
+              ),
               ),
             ),
           ],

@@ -270,86 +270,119 @@ class _StatsPeriodSelectorState extends State<StatsPeriodSelector> {
     final canShift = widget.period.canShift;
     final mutedColor = context.textMuted.withValues(alpha: 0.35);
 
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        IconButton(
-          onPressed: canShift
-              ? () {
-                  Haptics.select();
-                  widget.onShift(-1);
-                }
-              : null,
-          icon: Icon(
-            Icons.chevron_left,
-            color: canShift ? null : mutedColor,
-          ),
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Center(
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+        decoration: BoxDecoration(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.07)
+              : Colors.white.withValues(alpha: 0.78),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: context.hairline),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: isDark ? 0.22 : 0.05),
+              blurRadius: 10,
+              offset: const Offset(0, 3),
+            ),
+          ],
         ),
-        Flexible(
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () {
-              Haptics.select();
-              widget.onPick();
-            },
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: 120),
-              child: ClipRect(
-                child: AnimatedSwitcher(
-                  duration: disabled ? Duration.zero : AppMotion.normal,
-                  layoutBuilder: (currentChild, previousChildren) => Stack(
-                    alignment: Alignment.center,
-                    children: [...previousChildren, ?currentChild],
-                  ),
-                  transitionBuilder: (child, animation) {
-                    final incoming = child.key == ValueKey(widget.period);
-                    final begin = incoming
-                        ? Offset(0.35 * _slideDir, 0)
-                        : Offset(-0.35 * _slideDir, 0);
-                    final curve = incoming ? AppMotion.enter : AppMotion.exit;
-                    final curved = animation.drive(CurveTween(curve: curve));
-                    return SlideTransition(
-                      position: curved.drive(
-                        Tween<Offset>(begin: begin, end: Offset.zero),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+              padding: EdgeInsets.zero,
+              onPressed: canShift
+                  ? () {
+                      Haptics.select();
+                      widget.onShift(-1);
+                    }
+                  : null,
+              icon: Icon(
+                Icons.chevron_left,
+                size: 20,
+                color: canShift ? null : mutedColor,
+              ),
+            ),
+            Flexible(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () {
+                  Haptics.select();
+                  widget.onPick();
+                },
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minWidth: 112),
+                  child: ClipRect(
+                    child: AnimatedSwitcher(
+                      duration: disabled ? Duration.zero : AppMotion.normal,
+                      layoutBuilder: (currentChild, previousChildren) => Stack(
+                        alignment: Alignment.center,
+                        children: [...previousChildren, ?currentChild],
                       ),
-                      child: FadeTransition(opacity: curved, child: child),
-                    );
-                  },
-                  child: Padding(
-                    key: ValueKey(widget.period),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 8,
-                    ),
-                    child: Text(
-                      label,
-                      textAlign: TextAlign.center,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 16,
+                      transitionBuilder: (child, animation) {
+                        final incoming = child.key == ValueKey(widget.period);
+                        final begin = incoming
+                            ? Offset(0.35 * _slideDir, 0)
+                            : Offset(-0.35 * _slideDir, 0);
+                        final curve = incoming
+                            ? AppMotion.enter
+                            : AppMotion.exit;
+                        final curved = animation.drive(
+                          CurveTween(curve: curve),
+                        );
+                        return SlideTransition(
+                          position: curved.drive(
+                            Tween<Offset>(begin: begin, end: Offset.zero),
+                          ),
+                          child: FadeTransition(opacity: curved, child: child),
+                        );
+                      },
+                      child: Padding(
+                        key: ValueKey(widget.period),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 4,
+                        ),
+                        child: Text(
+                          label,
+                          textAlign: TextAlign.center,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 15,
+                          ),
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
             ),
-          ),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+              padding: EdgeInsets.zero,
+              onPressed: canShift
+                  ? () {
+                      Haptics.select();
+                      widget.onShift(1);
+                    }
+                  : null,
+              icon: Icon(
+                Icons.chevron_right,
+                size: 20,
+                color: canShift ? null : mutedColor,
+              ),
+            ),
+          ],
         ),
-        IconButton(
-          onPressed: canShift
-              ? () {
-                  Haptics.select();
-                  widget.onShift(1);
-                }
-              : null,
-          icon: Icon(
-            Icons.chevron_right,
-            color: canShift ? null : mutedColor,
-          ),
-        ),
-      ],
+      ),
     );
   }
 }

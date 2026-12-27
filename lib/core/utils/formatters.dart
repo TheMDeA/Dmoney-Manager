@@ -117,6 +117,39 @@ int parseAmountInput(String text) =>
 String formatAmountInput(int amount) =>
     NumberFormat('#,##0', currentCurrency.locale).format(amount);
 
+/// Compact human-readable amount for tight spaces like calendar cells:
+/// e.g. 10_780_000 -> "10.8M" (EN) / "10,8jt" (ID), 470_800 -> "471k",
+/// 10_500 -> "10.5k" (EN) / "10,5k" (ID), 4_000 -> "4k".
+String formatCompactAmount(int amount) {
+  final sign = amount < 0 ? '-' : '';
+  final abs = amount.abs();
+  final isId = appLocaleCode == 'id';
+
+  String fmtOneDec(double v) {
+    final rounded = (v * 10).round() / 10;
+    if (rounded == rounded.truncateToDouble()) {
+      return rounded.toInt().toString();
+    }
+    return formatDecimal(rounded, 1);
+  }
+
+  if (abs >= 1000000000) {
+    final unit = isId ? 'M' : 'B';
+    return '$sign${fmtOneDec(abs / 1000000000)}$unit';
+  }
+  if (abs >= 1000000) {
+    final unit = isId ? 'jt' : 'M';
+    return '$sign${fmtOneDec(abs / 1000000)}$unit';
+  }
+  if (abs >= 100000) {
+    return '$sign${(abs / 1000).round()}k';
+  }
+  if (abs >= 1000) {
+    return '$sign${fmtOneDec(abs / 1000)}k';
+  }
+  return '$sign$abs';
+}
+
 /// "yyyy-MM" key used by the budgets table.
 String monthKey(DateTime d) =>
     '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}';

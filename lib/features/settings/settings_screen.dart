@@ -15,6 +15,7 @@ import '../../core/theme/app_motion.dart';
 import '../../core/widgets/ambient_glow.dart';
 import '../../core/widgets/glass_card.dart';
 import '../../core/widgets/screen_header.dart';
+import '../../core/widgets/scroll_edge_fade.dart';
 import '../../core/theme/app_accents.dart';
 import '../../core/utils/formatters.dart';
 import '../../data/database/app_database.dart';
@@ -189,26 +190,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            DecoratedBox(
-              decoration: BoxDecoration(
-                border: Border(
-                  bottom: BorderSide(
-                    color: _scrolled ? context.hairline : Colors.transparent,
-                  ),
-                ),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: ScreenHeader(title: l10n.settingsTitle, tabIndex: 5),
-              ),
+            PinnedHeaderSurface(
+              elevated: _scrolled,
+              padding: const EdgeInsets.only(bottom: 6),
+              child: ScreenHeader(title: l10n.settingsTitle, tabIndex: 5),
             ),
             Expanded(
-              child: ClipRect(
+              child: ScrollEdgeFade(
+                active: _scrolled,
                 child: ListView(
                   controller: _scrollController,
                   padding: const EdgeInsets.fromLTRB(16, 10, 16, 32),
                   children: [
                     GlassCard(
+      blur: false,
                       padding: const EdgeInsets.symmetric(vertical: 4),
                       borderRadius: 20,
                       child: ListTile(
@@ -333,6 +328,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ]),
                     _sectionHeader(context, l10n.settingsSectionAppearance),
                     GlassCard(
+      blur: false,
                       padding: const EdgeInsets.symmetric(vertical: 8),
                       borderRadius: 20,
                       child: Column(
@@ -836,6 +832,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   /// Rounded card container for a group of Settings tiles.
   Widget _sectionCard(BuildContext context, List<Widget> children) {
     return GlassCard(
+      blur: false,
       padding: const EdgeInsets.symmetric(vertical: 4),
       borderRadius: 20,
       child: Column(
