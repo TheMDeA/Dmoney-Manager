@@ -115,7 +115,7 @@ class _BudgetsScreenState extends ConsumerState<BudgetsScreen> {
 
                           return SingleChildScrollView(
                             controller: _scrollController,
-                            padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+                            padding: const EdgeInsets.fromLTRB(16, 4, 16, 112),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
@@ -196,11 +196,16 @@ class _BudgetsScreenState extends ConsumerState<BudgetsScreen> {
                                   ),
                                 SectionHeader(
                                   title: l10n.budgetsTitle,
-                                  action: TextButton(
-                                    onPressed: () =>
-                                        _addBudgetDialog(context, ref, mk),
-                                    child: Text(l10n.commonAdd),
-                                  ),
+                                  action: budgets.isEmpty
+                                      ? null
+                                      : TextButton(
+                                          onPressed: () => _addBudgetDialog(
+                                            context,
+                                            ref,
+                                            mk,
+                                          ),
+                                          child: Text(l10n.commonAdd),
+                                        ),
                                 ),
                                 if (budgets.isEmpty)
                                   EmptyState(
@@ -508,46 +513,53 @@ class _BudgetsScreenState extends ConsumerState<BudgetsScreen> {
             style: TextStyle(color: context.textMuted),
           );
         }
-        return Column(
-          children: [
-            for (final d in debts)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                onTap: () {
-                  Haptics.select();
-                  Navigator.of(context).push(
-                    AppPageRoute(
-                      builder: (_) => DebtDetailScreen(debtId: d.id),
+        return GlassCard(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+          child: Column(
+            children: [
+              for (var i = 0; i < debts.length; i++) ...[
+                if (i > 0) Divider(height: 1, color: context.hairline),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  onTap: () {
+                    Haptics.select();
+                    Navigator.of(context).push(
+                      AppPageRoute(
+                        builder: (_) => DebtDetailScreen(debtId: debts[i].id),
+                      ),
+                    );
+                  },
+                  leading: CircleAvatar(
+                    backgroundColor: colorFromHex(
+                      debts[i].colorHex,
+                    ).withValues(alpha: 0.2),
+                    child: Text(
+                      debts[i].person.isEmpty
+                          ? '?'
+                          : debts[i].person.characters.first.toUpperCase(),
+                      style: TextStyle(color: colorFromHex(debts[i].colorHex)),
                     ),
-                  );
-                },
-                leading: CircleAvatar(
-                  backgroundColor: colorFromHex(
-                    d.colorHex,
-                  ).withValues(alpha: 0.2),
-                  child: Text(
-                    d.person.isEmpty ? '?' : d.person.characters.first.toUpperCase(),
-                    style: TextStyle(color: colorFromHex(d.colorHex)),
+                  ),
+                  title: Text(debts[i].person),
+                  subtitle: Text(
+                    debts[i].direction == 'payable'
+                        ? l10n.debtYouOwe
+                        : l10n.debtOwedToYou,
+                  ),
+                  trailing: Text(
+                    hidden
+                        ? maskMoneyText(formatMoney(debts[i].amount))
+                        : formatMoney(debts[i].amount),
+                    style: AppTextStyles.amount(size: 15).copyWith(
+                      color: debts[i].direction == 'receivable'
+                          ? context.income
+                          : context.expense,
+                    ),
                   ),
                 ),
-                title: Text(d.person),
-                subtitle: Text(
-                  d.direction == 'payable'
-                      ? l10n.debtYouOwe
-                      : l10n.debtOwedToYou,
-                ),
-                trailing: Text(
-                  hidden
-                      ? maskMoneyText(formatMoney(d.amount))
-                      : formatMoney(d.amount),
-                  style: AppTextStyles.amount(size: 15).copyWith(
-                    color: d.direction == 'receivable'
-                        ? context.income
-                        : context.expense,
-                  ),
-                ),
-              ),
-          ],
+              ],
+            ],
+          ),
         );
       },
     );

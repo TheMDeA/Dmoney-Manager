@@ -593,7 +593,16 @@ class _StatsScreenState extends ConsumerState<StatsScreen>
                               context,
                               l10n.statsTotal,
                               income - expense,
-                              null,
+                              (income - expense) == 0
+                                  ? null
+                                  : (income - expense) > 0
+                                  ? context.income
+                                  : context.expense,
+                              format: (v) => v > 0
+                                  ? '+${formatMoney(v)}'
+                                  : v < 0
+                                  ? '-${formatMoney(-v)}'
+                                  : formatMoney(0),
                               hidden: hidden,
                             ),
                             Divider(height: 1, color: context.hairline),

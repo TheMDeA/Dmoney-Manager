@@ -32,7 +32,7 @@ class _FakeSyncOrchestrator extends SyncOrchestrator {
   int syncCalls = 0;
 
   @override
-  Future<SyncCycleResult> syncNow() async {
+  Future<SyncCycleResult> syncNow({bool skipPull = false}) async {
     syncCalls++;
     return const SyncCycleResult(
       push: SyncPushResult(),

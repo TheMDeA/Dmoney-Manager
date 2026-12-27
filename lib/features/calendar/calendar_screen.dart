@@ -414,13 +414,41 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
     final isSunday = day.weekday == DateTime.sunday;
     final income = total?.income ?? 0;
     final expense = total?.expense ?? 0;
-    final hasData = income > 0 || expense > 0;
+    // Only show the net line when a day has BOTH income and expense;
+    // repeating a single-direction total underneath itself adds clutter.
+    final showNet = income > 0 && expense > 0;
     final net = income - expense;
     final muted = context.textMuted;
     final dimmed = inMonth ? 1.0 : 0.35;
 
     // "7/1" style label for the 1st, like classic money-manager apps.
     final dayLabel = day.day == 1 ? '${day.month}/${day.day}' : '${day.day}';
+
+    Widget amountLine(
+      String text,
+      Color color, {
+      FontWeight weight = FontWeight.w400,
+    }) {
+      return SizedBox(
+        width: double.infinity,
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            text,
+            maxLines: 1,
+            softWrap: false,
+            style: TextStyle(
+              fontSize: 10,
+              height: 1.2,
+              color: color,
+              fontWeight: weight,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
+      );
+    }
 
     return InkWell(
       onTap: () => _showDay(day),
@@ -449,42 +477,24 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
               ),
               const SizedBox(height: 2),
               if (income > 0)
-                Text(
+                amountLine(
                   hidden ? '•••' : formatAmountInput(income),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 10,
-                    height: 1.15,
-                    color: context.income,
-                  ),
+                  context.income,
                 ),
               if (expense > 0)
-                Text(
+                amountLine(
                   hidden ? '-•••' : '-${formatAmountInput(expense)}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 10,
-                    height: 1.15,
-                    color: context.expense,
-                  ),
+                  context.expense,
                 ),
-              if (hasData)
-                Text(
+              if (showNet)
+                amountLine(
                   hidden
                       ? '•••'
                       : net >= 0
                           ? formatAmountInput(net)
                           : '-${formatAmountInput(-net)}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 10,
-                    height: 1.15,
-                    color: muted,
-                    fontWeight: FontWeight.w600,
-                  ),
+                  muted,
+                  weight: FontWeight.w600,
                 ),
             ],
           ),

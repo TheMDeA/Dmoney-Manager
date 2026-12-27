@@ -293,23 +293,28 @@ class _AppShellState extends ConsumerState<AppShell>
       },
       child: Scaffold(
         body: body,
-        // The FAB opens the same modal bottom sheet as the Top up quick
-        // action, so the animation and swipe-to-dismiss behave identically
-        // no matter which entry point is used; long-press opens Quick Add.
-        floatingActionButton: Pressable(
-          pressedScale: 0.92,
-          child: GestureDetector(
-            onLongPress: () => _openQuickAddMenu(context),
-            child: FloatingActionButton(
-              tooltip: l10n.txAddTransaction,
-              onPressed: () {
-                Haptics.select();
-                showSnackSheet(context, (_) => const AddTransactionSheet());
-              },
-              child: const Icon(Icons.add, size: 28),
-            ),
-          ),
-        ),
+        // Hide the add-transaction FAB on Settings (tab 5) so it never
+        // covers settings rows; keep the center Spacer in the BottomAppBar
+        // so tab positions stay stable across tab switches.
+        floatingActionButton: ref.watch(tabIndexProvider) == 5
+            ? null
+            : Pressable(
+                pressedScale: 0.92,
+                child: GestureDetector(
+                  onLongPress: () => _openQuickAddMenu(context),
+                  child: FloatingActionButton(
+                    tooltip: l10n.txAddTransaction,
+                    onPressed: () {
+                      Haptics.select();
+                      showSnackSheet(
+                        context,
+                        (_) => const AddTransactionSheet(),
+                      );
+                    },
+                    child: const Icon(Icons.add, size: 28),
+                  ),
+                ),
+              ),
         floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
         bottomNavigationBar: StreamBuilder(
           stream: _syncStateStream,
@@ -329,8 +334,11 @@ class _AppShellState extends ConsumerState<AppShell>
                     : hasAttention
                     ? context.warning
                     : null;
+                final isSettingsTab = ref.watch(tabIndexProvider) == 5;
                 return BottomAppBar(
-                  shape: const CircularNotchedRectangle(),
+                  shape: isSettingsTab
+                      ? null
+                      : const CircularNotchedRectangle(),
                   notchMargin: 8,
                   padding: EdgeInsets.zero,
                   child: Row(
@@ -410,6 +418,10 @@ class _AppShellState extends ConsumerState<AppShell>
     )!;
     return Expanded(
       child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        highlightColor: Colors.transparent,
+        hoverColor: Colors.transparent,
+        focusColor: Colors.transparent,
         onTap: () {
           Haptics.select();
           if (ref.read(tabIndexProvider) == index) {
@@ -419,40 +431,50 @@ class _AppShellState extends ConsumerState<AppShell>
           }
         },
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10),
+          padding: const EdgeInsets.symmetric(vertical: 8),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Transform.scale(
-                scale: 1 + 0.15 * t,
-                child: SizedBox(
-                  width: 24,
-                  height: 24,
-                  child: Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      Opacity(
-                        opacity: 1 - t,
-                        child: Icon(icon, color: color, size: 24),
-                      ),
-                      Opacity(
-                        opacity: t,
-                        child: Icon(activeIcon, color: color, size: 24),
-                      ),
-                      if (badgeColor != null)
-                        Positioned(
-                          right: -2,
-                          top: -2,
-                          child: Container(
-                            width: 8,
-                            height: 8,
-                            decoration: BoxDecoration(
-                              color: badgeColor,
-                              shape: BoxShape.circle,
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 2,
+                ),
+                decoration: BoxDecoration(
+                  color: scheme.primary.withValues(alpha: 0.12 * t),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Transform.scale(
+                  scale: 1 + 0.1 * t,
+                  child: SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Opacity(
+                          opacity: 1 - t,
+                          child: Icon(icon, color: color, size: 22),
+                        ),
+                        Opacity(
+                          opacity: t,
+                          child: Icon(activeIcon, color: color, size: 22),
+                        ),
+                        if (badgeColor != null)
+                          Positioned(
+                            right: -2,
+                            top: -2,
+                            child: Container(
+                              width: 8,
+                              height: 8,
+                              decoration: BoxDecoration(
+                                color: badgeColor,
+                                shape: BoxShape.circle,
+                              ),
                             ),
                           ),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),

@@ -264,7 +264,7 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.descendant(of: overviewCard, matching: find.text('Rp 375.000')),
+      find.descendant(of: overviewCard, matching: find.text('+Rp 375.000')),
       findsOneWidget,
     );
 

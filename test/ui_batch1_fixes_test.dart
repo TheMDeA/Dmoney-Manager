@@ -152,7 +152,8 @@ void main() {
       expect(find.text('123.456'), findsNothing);
       expect(find.text('-123.456'), findsNothing);
       expect(find.text('-•••'), findsOneWidget);
-      expect(find.text('•••'), findsOneWidget);
+      // Expense-only days omit the redundant net line.
+      expect(find.text('•••'), findsNothing);
 
       await disposeTrap(tester, db);
     });

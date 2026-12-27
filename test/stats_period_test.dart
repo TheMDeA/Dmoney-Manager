@@ -165,7 +165,7 @@ void main() {
         expect(find.text('Rp 1.400.000'), findsNWidgets(2)); // Ending balance + Net worth
         expect(find.text('Rp 500.000'), findsWidgets); // Overview Income
         expect(find.text('-Rp 100.000'), findsWidgets); // Overview Expense + Yearly
-        expect(find.text('Rp 400.000'), findsWidgets); // Overview Total
+        expect(find.text('+Rp 400.000'), findsWidgets); // Overview Total
 
         await tester.pumpWidget(const SizedBox());
         await tester.pump(const Duration(milliseconds: 100));
