@@ -68,16 +68,24 @@ void main() {
     double renderedTop(int id) => tester.getTopLeft(find.byKey(ValueKey(id))).dy;
     double renderedHeight(int id) => tester.getSize(find.byKey(ValueKey(id))).height;
 
-    // Fan geometry: card i sits 104px below card 0, all 188 tall.
+    // Fan geometry: card i sits 104px below card 0, all 136 tall.
     expect(renderedTop(ids[1]) - renderedTop(ids[0]), 104);
     expect(renderedTop(ids[2]) - renderedTop(ids[0]), 208);
     expect(renderedTop(ids[3]) - renderedTop(ids[0]), 312);
     for (final id in ids) {
-      expect(renderedHeight(id), 188);
+      expect(renderedHeight(id), 136);
     }
 
-    // No dimming anywhere in the stack: cards must stay opaque.
-    expect(find.byType(AnimatedOpacity), findsNothing);
+    // No dimming on any card in the stack: cards must stay opaque.
+    for (final id in ids) {
+      expect(
+        find.descendant(
+          of: find.byKey(ValueKey(id)),
+          matching: find.byType(AnimatedOpacity),
+        ),
+        findsNothing,
+      );
+    }
 
     // Tap the second card's header (visible strip is the card top).
     await tester.tap(find.text('BCA'));
@@ -87,27 +95,27 @@ void main() {
     // Mid-animation the card must be BETWEEN fan and focused geometry:
     // animating, not jumping.
     await tester.pump(const Duration(milliseconds: 200));
-    // BCA travels from +104 (fan) to -496 (focused, above Cash): mid-flight
+    // BCA travels from +104 (fan) to -272 (focused, above Cash): mid-flight
     // it must be strictly between, proving it animates instead of jumping.
     final midTop = renderedTop(ids[1]) - renderedTop(ids[0]);
     expect(midTop, lessThan(104));
-    expect(midTop, greaterThan(-496));
+    expect(midTop, greaterThan(-272));
     final midHeight = renderedHeight(ids[1]);
-    expect(midHeight, greaterThan(188));
-    expect(midHeight, lessThan(480));
+    expect(midHeight, greaterThan(136));
+    expect(midHeight, lessThan(256));
 
     await tester.pump(const Duration(seconds: 1));
     expect(tester.takeException(), isNull);
-    // Focused card expanded at the top; others tucked below as compact
-    // 120px headers with 8px gaps, in fan order.
+    // Focused card expanded dynamically to 256px (0 transactions); others
+    // tucked below as compact 116px headers with 10px gaps, in fan order.
     expect(renderedTop(ids[1]) - renderedTop(ids[0]), lessThan(0));
-    expect(renderedHeight(ids[1]), 480);
-    expect(renderedTop(ids[0]) - renderedTop(ids[1]), 480 + 16);
-    expect(renderedTop(ids[2]) - renderedTop(ids[1]), 480 + 16 + 128);
-    expect(renderedTop(ids[3]) - renderedTop(ids[1]), 480 + 16 + 256);
-    expect(renderedHeight(ids[0]), 120);
-    expect(renderedHeight(ids[2]), 120);
-    expect(renderedHeight(ids[3]), 120);
+    expect(renderedHeight(ids[1]), 256);
+    expect(renderedTop(ids[0]) - renderedTop(ids[1]), 256 + 16);
+    expect(renderedTop(ids[2]) - renderedTop(ids[1]), 256 + 16 + 126);
+    expect(renderedTop(ids[3]) - renderedTop(ids[1]), 256 + 16 + 252);
+    expect(renderedHeight(ids[0]), 116);
+    expect(renderedHeight(ids[2]), 116);
+    expect(renderedHeight(ids[3]), 116);
 
     // Switching focus to another card animates too (keys stay stable
     // across the reorder): GoPay's height must be mid-flight, not jumped.
@@ -119,12 +127,12 @@ void main() {
     await tester.pump(const Duration(milliseconds: 120));
     await tester.pump(const Duration(milliseconds: 200));
     final midHeight2 = renderedHeight(ids[2]);
-    expect(midHeight2, greaterThan(120));
-    expect(midHeight2, lessThan(480));
+    expect(midHeight2, greaterThan(116));
+    expect(midHeight2, lessThan(256));
     await tester.pump(const Duration(seconds: 1));
     expect(tester.takeException(), isNull);
-    expect(renderedHeight(ids[2]), 480);
-    expect(renderedHeight(ids[1]), 120);
+    expect(renderedHeight(ids[2]), 256);
+    expect(renderedHeight(ids[1]), 116);
 
     // Stagger: tapping Cash (index 0) moves Cash first; GoPay (index 2,
     // tucked) must still be at its focused height right after Cash starts.
@@ -135,10 +143,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 60));
     // Let the started animations progress; GoPay's timer fires now.
     await tester.pump(const Duration(milliseconds: 50));
-    // Cash (distance 0) is mid-flight growing from tucked 120;
-    // GoPay (distance 2) only just started shrinking from 480.
-    expect(renderedHeight(ids[0]), greaterThan(120));
-    expect(renderedHeight(ids[2]), 480);
+    // Cash (distance 0) is mid-flight growing from tucked 116;
+    // GoPay (distance 2) only just started shrinking from 256.
+    expect(renderedHeight(ids[0]), greaterThan(116));
+    expect(renderedHeight(ids[2]), 256);
     await tester.pump(const Duration(seconds: 1));
     expect(tester.takeException(), isNull);
 

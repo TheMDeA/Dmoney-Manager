@@ -98,41 +98,55 @@ class _MonthSelectorState extends State<MonthSelector> {
                     horizontal: 6,
                     vertical: 4,
                   ),
-                  child: ClipRect(
-                    child: AnimatedSwitcher(
-                      duration: disabled ? Duration.zero : AppMotion.normal,
-                      layoutBuilder: (currentChild, previousChildren) => Stack(
-                        alignment: Alignment.center,
-                        children: [...previousChildren, ?currentChild],
-                      ),
-                      transitionBuilder: (child, animation) {
-                        final incoming = child.key == ValueKey(monthKey);
-                        final begin = incoming
-                            ? Offset(0.35 * _slideDir, 0)
-                            : Offset(-0.35 * _slideDir, 0);
-                        final curve = incoming
-                            ? AppMotion.enter
-                            : AppMotion.exit;
-                        final curved = animation.drive(
-                          CurveTween(curve: curve),
-                        );
-                        return SlideTransition(
-                          position: curved.drive(
-                            Tween<Offset>(begin: begin, end: Offset.zero),
+                  child: AnimatedSize(
+                    duration: disabled
+                        ? const Duration(milliseconds: 1)
+                        : AppMotion.normal,
+                    curve: AppMotion.enter,
+                    alignment: Alignment.center,
+                    child: ClipRect(
+                      child: AnimatedSwitcher(
+                        duration: disabled ? Duration.zero : AppMotion.normal,
+                        layoutBuilder: (currentChild, previousChildren) =>
+                            Stack(
+                              alignment: Alignment.center,
+                              children: [
+                                for (final prev in previousChildren)
+                                  Positioned.fill(
+                                    child: Center(child: prev),
+                                  ),
+                                ?currentChild,
+                              ],
+                            ),
+                        transitionBuilder: (child, animation) {
+                          final incoming = child.key == ValueKey(monthKey);
+                          final begin = incoming
+                              ? Offset(0.35 * _slideDir, 0)
+                              : Offset(-0.35 * _slideDir, 0);
+                          final curve = incoming
+                              ? AppMotion.enter
+                              : AppMotion.exit;
+                          final curved = animation.drive(
+                            CurveTween(curve: curve),
+                          );
+                          return SlideTransition(
+                            position: curved.drive(
+                              Tween<Offset>(begin: begin, end: Offset.zero),
+                            ),
+                            child: FadeTransition(opacity: curved, child: child),
+                          );
+                        },
+                        child: Text(
+                          DateFormat(
+                            'MMM yyyy',
+                            appLocaleCode,
+                          ).format(widget.month),
+                          key: ValueKey(monthKey),
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 15,
                           ),
-                          child: FadeTransition(opacity: curved, child: child),
-                        );
-                      },
-                      child: Text(
-                        DateFormat(
-                          'MMM yyyy',
-                          appLocaleCode,
-                        ).format(widget.month),
-                        key: ValueKey(monthKey),
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 15,
                         ),
                       ),
                     ),

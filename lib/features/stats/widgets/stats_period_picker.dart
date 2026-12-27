@@ -317,45 +317,59 @@ class _StatsPeriodSelectorState extends State<StatsPeriodSelector> {
                 },
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(minWidth: 112),
-                  child: ClipRect(
-                    child: AnimatedSwitcher(
-                      duration: disabled ? Duration.zero : AppMotion.normal,
-                      layoutBuilder: (currentChild, previousChildren) => Stack(
-                        alignment: Alignment.center,
-                        children: [...previousChildren, ?currentChild],
-                      ),
-                      transitionBuilder: (child, animation) {
-                        final incoming = child.key == ValueKey(widget.period);
-                        final begin = incoming
-                            ? Offset(0.35 * _slideDir, 0)
-                            : Offset(-0.35 * _slideDir, 0);
-                        final curve = incoming
-                            ? AppMotion.enter
-                            : AppMotion.exit;
-                        final curved = animation.drive(
-                          CurveTween(curve: curve),
-                        );
-                        return SlideTransition(
-                          position: curved.drive(
-                            Tween<Offset>(begin: begin, end: Offset.zero),
+                  child: AnimatedSize(
+                    duration: disabled
+                        ? const Duration(milliseconds: 1)
+                        : AppMotion.normal,
+                    curve: AppMotion.enter,
+                    alignment: Alignment.center,
+                    child: ClipRect(
+                      child: AnimatedSwitcher(
+                        duration: disabled ? Duration.zero : AppMotion.normal,
+                        layoutBuilder: (currentChild, previousChildren) =>
+                            Stack(
+                              alignment: Alignment.center,
+                              children: [
+                                for (final prev in previousChildren)
+                                  Positioned.fill(
+                                    child: Center(child: prev),
+                                  ),
+                                ?currentChild,
+                              ],
+                            ),
+                        transitionBuilder: (child, animation) {
+                          final incoming = child.key == ValueKey(widget.period);
+                          final begin = incoming
+                              ? Offset(0.35 * _slideDir, 0)
+                              : Offset(-0.35 * _slideDir, 0);
+                          final curve = incoming
+                              ? AppMotion.enter
+                              : AppMotion.exit;
+                          final curved = animation.drive(
+                            CurveTween(curve: curve),
+                          );
+                          return SlideTransition(
+                            position: curved.drive(
+                              Tween<Offset>(begin: begin, end: Offset.zero),
+                            ),
+                            child: FadeTransition(opacity: curved, child: child),
+                          );
+                        },
+                        child: Padding(
+                          key: ValueKey(widget.period),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 4,
                           ),
-                          child: FadeTransition(opacity: curved, child: child),
-                        );
-                      },
-                      child: Padding(
-                        key: ValueKey(widget.period),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 4,
-                        ),
-                        child: Text(
-                          label,
-                          textAlign: TextAlign.center,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 15,
+                          child: Text(
+                            label,
+                            textAlign: TextAlign.center,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 15,
+                            ),
                           ),
                         ),
                       ),

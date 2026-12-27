@@ -16,12 +16,14 @@ import '../../core/theme/app_text_styles.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/haptics.dart';
 import '../../core/utils/paylater.dart';
+import '../../core/widgets/animated_progress_bar.dart';
 import '../../core/widgets/empty_state.dart';
 import '../../core/widgets/count_up_money.dart';
 import '../../core/widgets/glass_card.dart';
 import '../../data/database/app_database.dart';
 import '../../state/providers.dart';
 import '../transactions/add_transaction_sheet.dart';
+import '../transactions/transaction_detail_screen.dart';
 import '../transactions/transfer_sheet.dart';
 import '../../core/widgets/form_sheet.dart';
 import 'arrange_wallets_screen.dart';
@@ -44,6 +46,30 @@ class WalletsScreen extends ConsumerStatefulWidget {
 class _WalletsScreenState extends ConsumerState<WalletsScreen> {
   final _scrollController = ScrollController();
   bool _scrolled = false;
+
+  AppDatabase? _streamsDb;
+  int? _streamsAccountId;
+  bool _streamsBound = false;
+  late Stream<List<Account>> _accountsStream;
+  late Stream<List<Wallet>> _walletsStream;
+  late Stream<List<TransactionWithDetails>> _txStream;
+  late Stream<List<InstallmentPlan>> _plansStream;
+
+  void _bindStreams(AppDatabase db, int? selectedAccount) {
+    if (!identical(_streamsDb, db)) {
+      _accountsStream = db.watchAccounts();
+      _txStream = db.watchTransactions(limit: 60);
+      _plansStream = db.watchInstallmentPlans().asBroadcastStream();
+    }
+    if (!_streamsBound ||
+        !identical(_streamsDb, db) ||
+        _streamsAccountId != selectedAccount) {
+      _streamsDb = db;
+      _streamsAccountId = selectedAccount;
+      _streamsBound = true;
+      _walletsStream = db.watchWallets(accountId: selectedAccount);
+    }
+  }
 
   void _onScroll() {
     final next = _scrollController.hasClients && _scrollController.offset > 4;
@@ -69,6 +95,7 @@ class _WalletsScreenState extends ConsumerState<WalletsScreen> {
     final db = ref.watch(databaseProvider);
     final selectedAccount = ref.watch(selectedAccountProvider);
     final hidden = ref.watch(balanceHiddenProvider);
+    _bindStreams(db, selectedAccount);
 
     ref.listen<({int tab, int seq})>(tabReselectProvider, (_, next) {
       if (next.tab == 1 && _scrollController.hasClients) {
@@ -118,144 +145,159 @@ class _WalletsScreenState extends ConsumerState<WalletsScreen> {
               child: ScrollEdgeFade(
                 active: _scrolled,
                 child: StreamBuilder<List<Account>>(
-                stream: db.watchAccounts(),
-                builder: (context, accSnap) {
-                  final accounts = accSnap.data ?? const <Account>[];
-                  return StreamBuilder<List<Wallet>>(
-                    stream: db.watchWallets(accountId: selectedAccount),
-                    builder: (context, walSnap) {
-                      final wallets = walSnap.data ?? const <Wallet>[];
-                      // Paylater balances are liabilities, never assets:
-                      // they are excluded from the combined total, and
-                      // their wallets never appear in the stack below —
-                      // they live in the paylater dashboard, reached
-                      // through the summary card. The stack and the
-                      // "N wallets" line count displayed wallets only.
-                      final total = combinedBalance(wallets);
-                      final displayed = stackWallets(wallets);
-                      return StreamBuilder<List<TransactionWithDetails>>(
-                        stream: db.watchTransactions(limit: 60),
-                        builder: (context, txSnap) {
-                          final recent =
-                              txSnap.data ?? const <TransactionWithDetails>[];
-                          final recentByWallet =
-                              <int, List<TransactionWithDetails>>{};
-                          for (final d in recent) {
-                            final list = recentByWallet.putIfAbsent(
-                              d.transaction.walletId,
-                              () => [],
-                            );
-                            if (list.length < 3) list.add(d);
-                          }
-                          return CoinRefreshIndicator(
-                            onRefresh: () =>
-                                runPullToRefreshSync(context, ref),
-                            child: ListView(
-                              controller: _scrollController,
-                              physics: const AlwaysScrollableScrollPhysics(),
-                              padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
-                              children: [
-                                if (accounts.length > 1) ...[
-                                  SingleChildScrollView(
-                                    scrollDirection: Axis.horizontal,
-                                    child: Row(
-                                      children: [
-                                        _accountChip(
-                                          context,
-                                          ref,
-                                          null,
-                                          l10n.commonAll,
-                                          selectedAccount == null,
-                                        ),
-                                        for (final a in accounts)
+                  stream: _accountsStream,
+                  builder: (context, accSnap) {
+                    final accounts = accSnap.data ?? const <Account>[];
+                    return StreamBuilder<List<Wallet>>(
+                      stream: _walletsStream,
+                      builder: (context, walSnap) {
+                        final wallets = walSnap.data ?? const <Wallet>[];
+                        // Paylater balances are liabilities, never assets:
+                        // they are excluded from the combined total, and
+                        // their wallets never appear in the stack below —
+                        // they live in the paylater dashboard, reached
+                        // through the summary card. The stack and the
+                        // "N wallets" line count displayed wallets only.
+                        final total = combinedBalance(wallets);
+                        final displayed = stackWallets(wallets);
+                        return StreamBuilder<List<TransactionWithDetails>>(
+                          stream: _txStream,
+                          builder: (context, txSnap) {
+                            final recent =
+                                txSnap.data ?? const <TransactionWithDetails>[];
+                            final recentByWallet =
+                                <int, List<TransactionWithDetails>>{};
+                            void addRecent(int wid, TransactionWithDetails d) {
+                              final list = recentByWallet.putIfAbsent(
+                                wid,
+                                () => [],
+                              );
+                              if (list.length < 3) list.add(d);
+                            }
+
+                            for (final d in recent) {
+                              addRecent(d.transaction.walletId, d);
+                              // Include incoming transfers on the destination
+                              // wallet so its recent activity stays accurate.
+                              final toId = d.transaction.toWalletId;
+                              if (toId != null &&
+                                  toId != d.transaction.walletId) {
+                                addRecent(toId, d);
+                              }
+                            }
+                            return CoinRefreshIndicator(
+                              onRefresh: () =>
+                                  runPullToRefreshSync(context, ref),
+                              child: ListView(
+                                controller: _scrollController,
+                                physics: const AlwaysScrollableScrollPhysics(),
+                                padding: const EdgeInsets.fromLTRB(
+                                  16,
+                                  4,
+                                  16,
+                                  112,
+                                ),
+                                children: [
+                                  if (accounts.length > 1) ...[
+                                    SingleChildScrollView(
+                                      scrollDirection: Axis.horizontal,
+                                      child: Row(
+                                        children: [
                                           _accountChip(
                                             context,
                                             ref,
-                                            a.id,
-                                            a.name,
-                                            selectedAccount == a.id,
+                                            null,
+                                            l10n.commonAll,
+                                            selectedAccount == null,
                                           ),
+                                          for (final a in accounts)
+                                            _accountChip(
+                                              context,
+                                              ref,
+                                              a.id,
+                                              a.name,
+                                              selectedAccount == a.id,
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(height: 12),
+                                  ],
+                                  GlassCard(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          l10n.walletCombinedBalance,
+                                          style: TextStyle(
+                                            color: context.textMuted,
+                                            fontSize: 13,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        CountUpMoney(
+                                          amount: total,
+                                          hidden: hidden,
+                                          style: AppTextStyles.displayBalance
+                                              .copyWith(
+                                                fontSize: 32,
+                                                color: context.textPrimary,
+                                              ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          l10n.walletCountTapToFocus(
+                                            displayed.length,
+                                          ),
+                                          style: TextStyle(
+                                            color: context.textMuted,
+                                            fontSize: 12,
+                                          ),
+                                        ),
                                       ],
                                     ),
                                   ),
                                   const SizedBox(height: 12),
-                                ],
-                                GlassCard(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        l10n.walletCombinedBalance,
-                                        style: TextStyle(
-                                          color: context.textMuted,
-                                          fontSize: 13,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 4),
-                                      CountUpMoney(
-                                        amount: total,
-                                        hidden: hidden,
-                                        style: AppTextStyles.displayBalance
-                                            .copyWith(
-                                              fontSize: 32,
-                                              color: context.textPrimary,
-                                            ),
-                                      ),
-                                      SizedBox(height: 4),
-                                      Text(
-                                        l10n.walletCountTapToFocus(
-                                          displayed.length,
-                                        ),
-                                        style: TextStyle(
-                                          color: context.textMuted,
-                                          fontSize: 12,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(height: 12),
-                                if (paylaterWallets(wallets).isNotEmpty) ...[
-                                  _paylaterSummaryCard(
-                                    context,
-                                    db,
-                                    wallets,
-                                    hidden,
-                                  ),
-                                  const SizedBox(height: 12),
-                                ],
-                                if (displayed.isEmpty &&
-                                    paylaterWallets(wallets).isEmpty)
-                                  EmptyState(
-                                    icon: Icons.wallet_outlined,
-                                    title: l10n.walletNoWallets,
-                                    message: l10n.walletNoWalletsMessage,
-                                    actionLabel: l10n.walletAddWallet,
-                                    onAction: () =>
-                                        _addWalletDialog(context, ref),
-                                  )
-                                else if (displayed.isNotEmpty)
-                                  Entrance(
-                                    child: _WalletStack(
-                                      wallets: displayed,
-                                      recentByWallet: recentByWallet,
+                                  if (paylaterWallets(wallets).isNotEmpty) ...[
+                                    _paylaterSummaryCard(
+                                      context,
+                                      wallets,
+                                      hidden,
                                     ),
-                                  )
-                                else
-                                  // Only paylater wallets exist: the
-                                  // summary card above is their entry
-                                  // point, so the stack area stays empty.
-                                  const SizedBox.shrink(),
-                              ],
-                            ),
-                          );
-                        },
-                      );
-                    },
-                  );
-                },
-              ),
+                                    const SizedBox(height: 12),
+                                  ],
+                                  if (displayed.isEmpty &&
+                                      paylaterWallets(wallets).isEmpty)
+                                    EmptyState(
+                                      icon: Icons.wallet_outlined,
+                                      title: l10n.walletNoWallets,
+                                      message: l10n.walletNoWalletsMessage,
+                                      actionLabel: l10n.walletAddWallet,
+                                      onAction: () =>
+                                          _addWalletDialog(context, ref),
+                                    )
+                                  else if (displayed.isNotEmpty)
+                                    Entrance(
+                                      child: _WalletStack(
+                                        wallets: displayed,
+                                        recentByWallet: recentByWallet,
+                                      ),
+                                    )
+                                  else
+                                    // Only paylater wallets exist: the
+                                    // summary card above is their entry
+                                    // point, so the stack area stays empty.
+                                    const SizedBox.shrink(),
+                                ],
+                              ),
+                            );
+                          },
+                        );
+                      },
+                    );
+                  },
+                ),
               ),
             ),
           ],
@@ -270,7 +312,6 @@ class _WalletsScreenState extends ConsumerState<WalletsScreen> {
   /// the full Paylater dashboard.
   Widget _paylaterSummaryCard(
     BuildContext context,
-    AppDatabase db,
     List<Wallet> wallets,
     bool hidden,
   ) {
@@ -278,74 +319,94 @@ class _WalletsScreenState extends ConsumerState<WalletsScreen> {
     String m(int v) => hidden ? maskMoneyText(formatMoney(v)) : formatMoney(v);
     final outstanding = totalPaylaterOutstanding(wallets);
     final ratio = paylaterLimitUsedRatio(wallets);
+    final Color barColor = ratio == null
+        ? context.accent
+        : ratio >= 0.9
+        ? context.expense
+        : ratio >= 0.7
+        ? context.warning
+        : context.accent;
+
     // The "Next due" line uses active plans so overdue installments
     // surface ahead of future wallets, and shows only the installments
     // due together on that date — falling back to full outstanding when
     // the wallet has no payable plan.
-    final subtitle = StreamBuilder<List<InstallmentPlan>>(
-      stream: db.watchInstallmentPlans(),
+    final nextDueLine = StreamBuilder<List<InstallmentPlan>>(
+      stream: _plansStream,
       builder: (context, snap) {
         final plans = snap.data ?? const <InstallmentPlan>[];
         final next = nextPaylaterDue(wallets, DateTime.now(), plans: plans);
-        if (next == null) {
-          return Text(
-            [
-              if (ratio != null) l10n.walletLimitUsed((ratio * 100).round()),
-            ].join(' · '),
-            style: TextStyle(color: context.textMuted, fontSize: 12),
-          );
-        }
+        if (next == null) return const SizedBox.shrink();
         final group = dueInstallmentGroup(plans, next.wallet);
         final amount = group?.amount ?? paylaterOutstanding(next.wallet);
         final dueDate = group?.dueDate ?? next.dueDate;
-        return Text(
-          [
-            if (ratio != null) l10n.walletLimitUsed((ratio * 100).round()),
+        return Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Text(
             l10n.walletPaylaterNextDue(
               m(amount),
               formatDate(dueDate),
               next.wallet.name,
             ),
-          ].join(' · '),
-          style: TextStyle(color: context.textMuted, fontSize: 12),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: context.textMuted, fontSize: 12),
+          ),
         );
       },
     );
-    return GestureDetector(
+
+    return GlassCard(
       onTap: () {
         Haptics.select();
         PaylaterDashboardScreen.open(context);
       },
-      child: GlassCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Text(
-                  l10n.paylaterTitle,
-                  style: TextStyle(color: context.textMuted, fontSize: 13),
-                ),
-                const Spacer(),
-                Icon(
-                  Icons.arrow_forward_ios,
-                  size: 12,
-                  color: context.textMuted,
-                ),
-              ],
-            ),
-            const SizedBox(height: 4),
-            Text(
-              l10n.walletPaylaterOwe(m(outstanding)),
-              style: AppTextStyles.displayBalance.copyWith(
-                fontSize: 24,
-                color: context.textPrimary,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(
+                l10n.paylaterTitle,
+                style: TextStyle(color: context.textMuted, fontSize: 13),
               ),
+              const Spacer(),
+              if (ratio != null) ...[
+                Text(
+                  l10n.walletLimitUsed((ratio * 100).round()),
+                  style: TextStyle(
+                    color: ratio >= 0.7 ? barColor : context.textMuted,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
+              Icon(
+                Icons.arrow_forward_ios,
+                size: 12,
+                color: context.textMuted,
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            l10n.walletPaylaterOwe(m(outstanding)),
+            style: AppTextStyles.displayBalance.copyWith(
+              fontSize: 24,
+              color: context.textPrimary,
             ),
-            const SizedBox(height: 4),
-            subtitle,
+          ),
+          if (ratio != null) ...[
+            const SizedBox(height: 10),
+            AnimatedProgressBar(
+              value: ratio.clamp(0.0, 1.0),
+              backgroundColor: context.hairline,
+              color: barColor,
+            ),
           ],
-        ),
+          nextDueLine,
+        ],
       ),
     );
   }
@@ -394,23 +455,24 @@ class _WalletStack extends ConsumerStatefulWidget {
 
 class _WalletStackState extends ConsumerState<_WalletStack> {
   // Fan: each card shows a clean compact header in its visible strip.
-  // The card is taller than the peek so it tucks behind the next one.
-  static const _cardH = 188.0;
+  // 136px lets back cards tuck neatly behind the card in front while
+  // keeping the front card compact with no hollow empty void at the bottom.
+  static const _cardH = 136.0;
   static const _peek = 104.0;
-  // Focused: the open card plus tucked headers below it. Tucked cards fit
-  // the fan header (~81px) plus padding with margin.
-  static const _focusedH = 480.0;
-  static const _tuckH = 120.0;
-  static const _tuckGap = 8.0;
+  // Focused: dynamic height based on recent transaction count (0..3),
+  // plus tucked compact headers below it.
+  static const _tuckH = 116.0;
+  static const _tuckGap = 10.0;
 
   int? _focusedId;
 
   /// Rendered card geometry. Updated with a per-card stagger on focus
   /// changes so the cards cascade instead of moving all at once.
-  /// Keyed by wallet id; always in sync with [_tops]/[_heights] targets
-  /// after animations settle.
+  /// Keyed by wallet id; always in sync with [_tops]/[_heights]/[_insets]
+  /// targets after animations settle.
   final _tops = <int, double>{};
   final _heights = <int, double>{};
+  final _insets = <int, double>{};
 
   /// Bumps on every focus change; stale delayed stagger callbacks check
   /// this and bail so rapid tapping can't leave cards stranded mid-flight.
@@ -419,17 +481,25 @@ class _WalletStackState extends ConsumerState<_WalletStack> {
   /// Stagger delay between cards in the focus cascade.
   static const _staggerMs = 45;
 
+  double _focusedHeightFor(int walletId, double textScale) {
+    final count = (widget.recentByWallet[walletId]?.length ?? 0).clamp(0, 3);
+    // Header + balance + meta + action bar (~244px) + divider/rows (~56px each).
+    final base = count == 0 ? 256.0 : 272.0 + count * 56.0;
+    return (base * textScale).roundToDouble();
+  }
+
   /// Computes target geometry for a focus state. Returns the per-card
-  /// tops/heights, the stack height, paint order, and the cascade order
+  /// tops/heights/insets, the stack height, paint order, and the cascade order
   /// (cards sorted by distance from the tapped card, tapped first).
   ({
     Map<int, double> tops,
     Map<int, double> heights,
+    Map<int, double> insets,
     double stackH,
     List<int> paintOrder,
     List<int> cascadeOrder,
   })
-  _geometry(int? focusedId) {
+  _geometry(int? focusedId, {double textScale = 1.0}) {
     final wallets = widget.wallets;
     final n = wallets.length;
     final focusedIndex = focusedId == null
@@ -442,33 +512,40 @@ class _WalletStackState extends ConsumerState<_WalletStack> {
     // slice through the middle of its content.
     final tops = <int, double>{};
     final heights = <int, double>{};
+    final insets = <int, double>{};
     // Paint order: back cards first so the front card paints last.
     final paintOrder = <int>[];
+    var focusedH = 256.0;
     if (!focused) {
       for (var i = 0; i < n; i++) {
         final id = wallets[i].id;
         tops[id] = 8 + i * _peek;
         heights[id] = _cardH;
+        // Subtle Apple Wallet-style horizontal perspective inset on back cards.
+        insets[id] = ((n - 1 - i) * 5.0).clamp(0.0, 15.0);
         paintOrder.add(id);
       }
     } else {
+      final fid = wallets[focusedIndex].id;
+      focusedH = _focusedHeightFor(fid, textScale);
       var k = 0;
       for (var i = 0; i < n; i++) {
         if (i == focusedIndex) continue;
         final id = wallets[i].id;
-        tops[id] = 8 + _focusedH + 16 + k * (_tuckH + _tuckGap);
+        tops[id] = 8 + focusedH + 16 + k * (_tuckH + _tuckGap);
         heights[id] = _tuckH;
+        insets[id] = 0.0;
         paintOrder.add(id);
         k++;
       }
-      final fid = wallets[focusedIndex].id;
       tops[fid] = 8;
-      heights[fid] = _focusedH;
+      heights[fid] = focusedH;
+      insets[fid] = 0.0;
       paintOrder.add(fid);
     }
 
     final stackH = focused
-        ? 8 + _focusedH + 16 + (_tuckH + _tuckGap) * (n - 1) + 24
+        ? 8 + focusedH + 16 + (_tuckH + _tuckGap) * (n - 1) + 24
         : 8 + _cardH + _peek * (n - 1) + 24;
 
     // Cascade order: tapped card first, then neighbors rippling outward.
@@ -484,6 +561,7 @@ class _WalletStackState extends ConsumerState<_WalletStack> {
     return (
       tops: tops,
       heights: heights,
+      insets: insets,
       stackH: stackH,
       paintOrder: paintOrder,
       cascadeOrder: cascadeOrder,
@@ -494,7 +572,8 @@ class _WalletStackState extends ConsumerState<_WalletStack> {
   /// card leads; neighbors follow rippling outward.
   void _setFocus(int? id) {
     final gen = ++_staggerGen;
-    final g = _geometry(id);
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 1.3);
+    final g = _geometry(id, textScale: textScale);
     // Content + tap logic switch immediately; geometry cascades below.
     setState(() => _focusedId = id);
     for (var i = 0; i < g.cascadeOrder.length; i++) {
@@ -504,6 +583,7 @@ class _WalletStackState extends ConsumerState<_WalletStack> {
         setState(() {
           _tops[cardId] = g.tops[cardId]!;
           _heights[cardId] = g.heights[cardId]!;
+          _insets[cardId] = g.insets[cardId]!;
         });
       });
     }
@@ -516,12 +596,14 @@ class _WalletStackState extends ConsumerState<_WalletStack> {
     final g = _geometry(null);
     _tops.addAll(g.tops);
     _heights.addAll(g.heights);
+    _insets.addAll(g.insets);
   }
 
   @override
   Widget build(BuildContext context) {
     final wallets = widget.wallets;
     final hidden = ref.watch(balanceHiddenProvider);
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 1.3);
 
     // A focused id that is no longer in the displayed list (e.g. a
     // paylater wallet, which never renders in the stack) falls back
@@ -530,24 +612,38 @@ class _WalletStackState extends ConsumerState<_WalletStack> {
         ? _focusedId
         : null;
 
-    // Geometry per wallet id is rendered from [_tops]/[_heights], which
-    // _setFocus updates with a stagger. The target layout (for the stack
-    // height) comes from the current focus state. Cards added after the
-    // last stagger fall back to the target geometry so they never sit at
-    // 0,0.
-    final g = _geometry(focusedId);
+    // Geometry per wallet id is rendered from [_tops]/[_heights]/[_insets],
+    // which _setFocus updates with a stagger. Cards added after the last
+    // stagger fall back to the target geometry so they never sit at 0,0.
+    final g = _geometry(focusedId, textScale: textScale);
     for (final id in g.tops.keys) {
       _tops.putIfAbsent(id, () => g.tops[id]!);
       _heights.putIfAbsent(id, () => g.heights[id]!);
+      _insets.putIfAbsent(id, () => g.insets[id]!);
+    }
+    // Keep focused card height synced if its recent tx count changes live.
+    if (focusedId != null && _heights.containsKey(focusedId)) {
+      final targetFocusedH = g.heights[focusedId]!;
+      // Only snap non-stagger updates when already at the focused top.
+      if (_tops[focusedId] == g.tops[focusedId] &&
+          _heights[focusedId] != targetFocusedH) {
+        _heights[focusedId] = targetFocusedH;
+        for (final id in g.tops.keys) {
+          _tops[id] = g.tops[id]!;
+        }
+      }
     }
     // Drop ids for wallets that no longer exist.
     _tops.removeWhere((id, _) => !g.tops.containsKey(id));
     _heights.removeWhere((id, _) => !g.heights.containsKey(id));
+    _insets.removeWhere((id, _) => !g.insets.containsKey(id));
 
     return SizedBox(
       height: g.stackH,
       child: Stack(
-        clipBehavior: Clip.hardEdge,
+        // Clip.none allows each card's outer depth shadow to fall cleanly onto
+        // the card behind it without being clipped away.
+        clipBehavior: Clip.none,
         children: [
           for (final id in g.paintOrder)
             AnimatedPositioned(
@@ -558,12 +654,12 @@ class _WalletStackState extends ConsumerState<_WalletStack> {
               duration: AppMotion.slow,
               curve: AppMotion.enter,
               top: _tops[id],
-              left: 0,
-              right: 0,
+              left: _insets[id] ?? 0,
+              right: _insets[id] ?? 0,
               height: _heights[id],
               // Cards stay fully opaque: dimmed overlapping cards blend
               // their text into an unreadable jumble, so depth comes from
-              // position alone.
+              // position, inset, and soft shadow alone.
               child: _stackCard(
                 context,
                 wallets.firstWhere((w) => w.id == id),
@@ -590,105 +686,110 @@ class _WalletStackState extends ConsumerState<_WalletStack> {
         // Cascades the card geometry; content fades in below.
         _setFocus(focused ? null : w.id);
       },
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(24),
-        child: Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(24),
-            border: Border.all(
-              color: color.withValues(alpha: isDark ? 0.38 : 0.3),
+      child: DecoratedBox(
+        // Outer shadow sits OUTSIDE ClipRRect so overlapping cards cast a real
+        // layered depth shadow onto the card behind them in both light & dark.
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(24),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: isDark ? 0.42 : 0.08),
+              blurRadius: focused ? 22 : 14,
+              offset: Offset(0, focused ? 10 : -3),
             ),
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: isDark
-                  ? [
-                      Color.lerp(const Color(0xFF1D1F22), color, 0.16)!,
-                      const Color(0xFF131416),
-                    ]
-                  : [Color.lerp(Colors.white, color, 0.14)!, Colors.white],
+            BoxShadow(
+              color: color.withValues(alpha: isDark ? 0.16 : 0.10),
+              blurRadius: 18,
+              offset: const Offset(0, 6),
             ),
-            boxShadow: [
-              BoxShadow(
-                color: color.withValues(alpha: isDark ? 0.28 : 0.2),
-                blurRadius: 28,
-                offset: const Offset(0, 14),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(24),
+          child: Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(
+                color: color.withValues(alpha: isDark ? 0.40 : 0.30),
               ),
-            ],
-          ),
-          child: Stack(
-            children: [
-              // Brand accent bar, like a card's edge stripe.
-              Positioned(
-                left: 0,
-                top: 22,
-                bottom: 22,
-                child: Container(
-                  width: 5,
-                  decoration: BoxDecoration(
-                    color: color,
-                    borderRadius: const BorderRadius.horizontal(
-                      right: Radius.circular(3),
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: color.withValues(alpha: 0.8),
-                        blurRadius: 12,
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: isDark
+                    ? [
+                        Color.lerp(const Color(0xFF1D1F22), color, 0.16)!,
+                        const Color(0xFF131416),
+                      ]
+                    : [Color.lerp(Colors.white, color, 0.14)!, Colors.white],
+              ),
+            ),
+            child: Stack(
+              children: [
+                // Brand accent bar: kept cleanly within the visible header strip
+                // when fanned/tucked so it never gets sliced by the card below.
+                Positioned(
+                  left: 0,
+                  top: 18,
+                  bottom: focused ? 20 : null,
+                  height: focused ? null : 68,
+                  child: Container(
+                    width: 4.5,
+                    decoration: BoxDecoration(
+                      color: color,
+                      borderRadius: const BorderRadius.horizontal(
+                        right: Radius.circular(3),
                       ),
-                    ],
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(22, 16, 18, 16),
-                // No cross-fade here: the compact and expanded layouts
-                // share the wallet name and balance, so fading one out
-                // over the other doubles the text mid-animation (the
-                // ghosting in the focus video). Only the incoming child
-                // is rendered; it fades/scales in while the card shell
-                // glides to its new size.
-                child: AnimatedSwitcher(
-                  duration: AppMotion.normal,
-                  switchInCurve: AppMotion.enter,
-                  layoutBuilder: (currentChild, _) =>
-                      currentChild ?? const SizedBox.shrink(),
-                  transitionBuilder: (child, animation) => FadeTransition(
-                    opacity: animation,
-                    child: ScaleTransition(
-                      scale: Tween<double>(
-                        begin: 0.97,
-                        end: 1.0,
-                      ).animate(animation),
-                      child: child,
                     ),
                   ),
-                  child: focused
-                      ? SingleChildScrollView(
-                          key: ValueKey('focused-${w.id}'),
-                          physics: const NeverScrollableScrollPhysics(),
-                          child: _focusedContent(
-                            context,
-                            w,
-                            brand,
-                            color,
-                            isDark,
-                            hidden,
-                          ),
-                        )
-                      : KeyedSubtree(
-                          key: ValueKey('fan-${w.id}'),
-                          child: _fanContent(
-                            context,
-                            w,
-                            brand,
-                            color,
-                            isDark,
-                            hidden,
-                          ),
-                        ),
                 ),
-              ),
-            ],
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 14, 18, 14),
+                  // No cross-fade here: the compact and expanded layouts
+                  // share the wallet name and balance, so fading one out
+                  // over the other doubles the text mid-animation.
+                  child: AnimatedSwitcher(
+                    duration: AppMotion.normal,
+                    switchInCurve: AppMotion.enter,
+                    layoutBuilder: (currentChild, _) =>
+                        currentChild ?? const SizedBox.shrink(),
+                    transitionBuilder: (child, animation) => FadeTransition(
+                      opacity: animation,
+                      child: ScaleTransition(
+                        scale: Tween<double>(
+                          begin: 0.97,
+                          end: 1.0,
+                        ).animate(animation),
+                        child: child,
+                      ),
+                    ),
+                    child: focused
+                        ? SingleChildScrollView(
+                            key: ValueKey('focused-${w.id}'),
+                            physics: const NeverScrollableScrollPhysics(),
+                            child: _focusedContent(
+                              context,
+                              w,
+                              brand,
+                              color,
+                              isDark,
+                              hidden,
+                            ),
+                          )
+                        : KeyedSubtree(
+                            key: ValueKey('fan-${w.id}'),
+                            child: _fanContent(
+                              context,
+                              w,
+                              brand,
+                              color,
+                              isDark,
+                              hidden,
+                            ),
+                          ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -696,7 +797,7 @@ class _WalletStackState extends ConsumerState<_WalletStack> {
   }
 
   /// Compact header for the fan (and the tucked strips): name + badge,
-  /// balance, one meta line. Sized (~100px) to sit fully inside the peek
+  /// balance, one meta line. Sized (~94px) to sit fully inside the peek
   /// strip so text is never sliced mid-glyph by the card above.
   Widget _fanContent(
     BuildContext context,
@@ -757,7 +858,7 @@ class _WalletStackState extends ConsumerState<_WalletStack> {
     );
   }
 
-  /// Full card: header, big balance, actions, recent transactions.
+  /// Full card: header, big balance, actions, tappable recent transactions.
   Widget _focusedContent(
     BuildContext context,
     Wallet w,
@@ -797,6 +898,11 @@ class _WalletStackState extends ConsumerState<_WalletStack> {
                       ),
                       const SizedBox(width: 4),
                       _editButton(w),
+                      Icon(
+                        Icons.keyboard_arrow_up_rounded,
+                        size: 18,
+                        color: context.textMuted,
+                      ),
                     ],
                   ),
                   const SizedBox(height: 2),
@@ -865,48 +971,75 @@ class _WalletStackState extends ConsumerState<_WalletStack> {
             ),
           ],
         ),
-        const SizedBox(height: 12),
-        Container(height: 1, color: context.textMuted.withValues(alpha: 0.18)),
-        const SizedBox(height: 4),
-        for (final d in recent)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 7),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        d.transaction.note.isEmpty
+        if (recent.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Container(height: 1, color: context.textMuted.withValues(alpha: 0.18)),
+          const SizedBox(height: 4),
+          for (final d in recent)
+            Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: () {
+                  Haptics.select();
+                  Navigator.of(context).push(
+                    AppPageRoute(
+                      builder: (_) => TransactionDetailScreen(
+                        transactionId: d.transaction.id,
+                        iconKey: d.category.iconKey,
+                        colorHex: d.category.colorHex,
+                        title: d.transaction.note.isEmpty
                             ? d.category.name
                             : d.transaction.note,
-                        style: const TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w600,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
                       ),
-                      Text(
-                        formatDate(d.transaction.date),
-                        style: TextStyle(
-                          color: context.textMuted,
-                          fontSize: 11,
+                    ),
+                  );
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 7,
+                    horizontal: 2,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              d.transaction.note.isEmpty
+                                  ? d.category.name
+                                  : d.transaction.note,
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            Text(
+                              formatDate(d.transaction.date),
+                              style: TextStyle(
+                                color: context.textMuted,
+                                fontSize: 11,
+                              ),
+                            ),
+                          ],
                         ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        _formattedSignedAmount(d, w.id, hidden),
+                        style: AppTextStyles.amount(
+                          size: 13.5,
+                        ).copyWith(color: _amountColor(d, w.id)),
                       ),
                     ],
                   ),
                 ),
-                Text(
-                  formatMoney(_signedAmount(d)),
-                  style: AppTextStyles.amount(
-                    size: 13.5,
-                  ).copyWith(color: _amountColor(d)),
-                ),
-              ],
+              ),
             ),
-          ),
+        ],
       ],
     );
   }
@@ -981,12 +1114,34 @@ class _WalletStackState extends ConsumerState<_WalletStack> {
     ).push(AppPageRoute(builder: (_) => WalletDetailScreen(walletId: w.id)));
   }
 
-  int _signedAmount(TransactionWithDetails d) {
+  int _signedAmount(TransactionWithDetails d, int walletId) {
     final a = d.transaction.amount;
+    if (d.transaction.kind == 'transfer') {
+      return d.transaction.toWalletId == walletId ? a : -a;
+    }
     return d.transaction.kind == 'expense' ? -a : a;
   }
 
-  Color _amountColor(TransactionWithDetails d) {
+  String _formattedSignedAmount(
+    TransactionWithDetails d,
+    int walletId,
+    bool hidden,
+  ) {
+    final signed = _signedAmount(d, walletId);
+    final formatted = signed > 0
+        ? '+${formatMoney(signed)}'
+        : signed < 0
+        ? '-${formatMoney(-signed)}'
+        : formatMoney(0);
+    return hidden ? maskMoneyText(formatted) : formatted;
+  }
+
+  Color _amountColor(TransactionWithDetails d, int walletId) {
+    if (d.transaction.kind == 'transfer') {
+      return d.transaction.toWalletId == walletId
+          ? context.income
+          : context.expense;
+    }
     return switch (d.transaction.kind) {
       'expense' => context.expense,
       'income' => context.income,

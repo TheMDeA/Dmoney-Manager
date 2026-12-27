@@ -1,7 +1,7 @@
-## [3.2.9] - 2026-12-27
+## [3.3.0] - 2026-12-27
 
 ### UI / UX & Performance
-- **Transparent scroll header**: kept `PinnedHeaderSurface` transparent on scroll so headers preserve their natural `AmbientGlow` background instead of turning white, while rendering the hairline and subtle downward shadow strictly below the header edge.
-- **Rounded bottom navbar**: rounded the top-left and top-right corners (`24px`) of the docked `BottomAppBar` with a matching curved soft upward shadow.
-- **Pinned date header shadow**: added a soft downward shadow to pinned date headers in `GroupedTransactionList` only while pinned and unobstructed (`state.isPinned && state.scrollPercentage == 0.0`) so adjacent dates never overlap shadows.
-- **Smooth scrolling app-wide**: changed `GlassCard.blur` to `false` by default, removing per-card `BackdropFilter` GPU blur passes during scrolling on Stats, Budgets, Wallets, Paylater, and Home.
+- **Stacked Wallets overhaul**: moved card shadows outside `ClipRRect` with subtle horizontal perspective insets for true layered Apple Wallet-style depth in both light and dark modes, tightened fanned card height (`136px`) to eliminate empty bottom space on the front card, bounded the left accent stripe cleanly within the header strip when fanned, computed focused card height dynamically from recent transaction count, made recent transaction rows inside focused cards tappable to open `TransactionDetailScreen`, respected privacy mode masking on focused transactions, and indexed incoming transfers (`toWalletId`) with signed `+`/`-` amounts.
+- **Paylater summary card & Wallets performance**: added a color-coded utilization `AnimatedProgressBar` with clean header percentage and single-line `Next due` layout, cached all 4 SQLite streams by `(db, selectedAccount)`, and bumped bottom scroll padding to `112px`.
+- **Smooth animated date pill**: wrapped `StatsPeriodSelector` and `MonthSelector` labels in `AnimatedSize` with `Positioned.fill` outgoing labels so the date pill expands and shrinks smoothly from the center across Stats, Structure, Transactions, and Calendar.
+- **Seamless scroll header shadow**: removed the hard `1px` header hairline and replaced the linear shadow strip in `ScrollEdgeFade` with a 22px 4-stop eased shadow falloff (`easeOutCubic`) tuned for both light and dark modes.
